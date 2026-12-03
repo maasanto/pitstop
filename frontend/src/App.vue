@@ -222,7 +222,9 @@ watch(
 	},
 	{ once: true },
 );
-const hasProposals = computed(() => lines.value.some((pairing) => chosenFor(pairing)));
+// A line without a proposal cannot be pre-approved, so it does not count towards the progress
+const approvable = computed(() => lines.value.filter((pairing) => chosenFor(pairing)));
+const hasProposals = computed(() => approvable.value.length > 0);
 
 function chosenFor(pairing) {
 	const name = pairing.line.name;
@@ -338,7 +340,7 @@ const totalToValidate = computed(() =>
 );
 const currency = computed(() => lines.value[0]?.line.currency);
 const progress = computed(() =>
-	lines.value.length ? Math.round((100 * toValidate.value.length) / lines.value.length) : 0,
+	approvable.value.length ? Math.round((100 * toValidate.value.length) / approvable.value.length) : 0,
 );
 
 const reconcile = useCall({
@@ -933,8 +935,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 						<b class="text-ink-gray-9">{{
 							_n(
 								toValidate.length,
-								__("1 of {0} pre-approved", [lines.length]),
-								__("{0} of {1} pre-approved", [toValidate.length, lines.length]),
+								__("1 of {0} pre-approved", [approvable.length]),
+								__("{0} of {1} pre-approved", [toValidate.length, approvable.length]),
 							)
 						}}</b>
 						· {{ formatMoney(totalToValidate, currency) }}
