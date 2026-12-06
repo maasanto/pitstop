@@ -61,33 +61,58 @@ const approved = reactive(new Set());
 const pairings = reactive({ data: null, loading: false, error: null, scored: 0 });
 let pairingsRequest = 0;
 
+// The first page builds what scoring reads about the account; the next ones reuse it, a few at a time, each
+// on its own server worker
+const PARALLEL_PAGES = 3;
+
 async function loadPairings() {
 	const request = ++pairingsRequest;
-	const previous = pairings.data?.pairings || [];
+	let previous = pairings.data?.pairings || [];
 	const params = { bank_account: bankAccount.value, from_date: period.value[0], to_date: period.value[1] };
-	const loaded = new Map();
+	const pages = [];
 	Object.assign(pairings, { loading: true, error: null, scored: 0 });
 	focusedIndex.value = 0;
+	const show = (first) => {
+		// A line reconciled meanwhile shifts the next pages by one: the line seen twice is shown once
+		const loaded = new Map(pages.flat().map((pairing) => [pairing.line.name, pairing]));
+		pairings.data = {
+			total: first.total,
+			truncated: first.truncated,
+			rule_offers: first.rule_offers,
+			// Until a reload reaches them, the lines it has not scored yet keep their previous pairing
+			pairings: [
+				...loaded.values(),
+				...previous.slice(loaded.size).filter((pairing) => !loaded.has(pairing.line.name)),
+			],
+		};
+	};
+	const loadPage = async (index, start) => {
+		const page = await call("pitstop.api.get_pairings", { ...params, start });
+		if (request !== pairingsRequest) return null;
+		pages[index] = page.pairings;
+		pairings.scored += page.pairings.length;
+		restoreReview(page.pairings);
+		return page;
+	};
 	try {
-		let page;
-		do {
-			page = await call("pitstop.api.get_pairings", { ...params, start: pairings.scored });
-			if (request !== pairingsRequest) return;
-			pairings.scored += page.pairings.length;
-			// A line reconciled meanwhile shifts the next page by one: the line seen twice is shown once
-			page.pairings.forEach((pairing) => loaded.set(pairing.line.name, pairing));
-			restoreReview(page.pairings);
-			pairings.data = {
-				total: page.total,
-				truncated: page.truncated,
-				rule_offers: page.rule_offers ?? pairings.data?.rule_offers ?? [],
-				// Until a reload reaches them, the lines it has not scored yet keep their previous pairing
-				pairings: [
-					...loaded.values(),
-					...previous.slice(loaded.size).filter((pairing) => !loaded.has(pairing.line.name)),
-				],
-			};
-		} while (page.pairings.length && pairings.scored < page.total);
+		const first = await loadPage(0, 0);
+		if (!first) return;
+		show(first);
+		const length = first.pairings.length;
+		const starts = [];
+		for (let start = length; length && start < first.total; start += length) starts.push(start);
+		let next = 0;
+		const loadNextPages = async () => {
+			while (next < starts.length) {
+				const index = ++next;
+				if (!(await loadPage(index, starts[index - 1]))) return;
+				show(first);
+			}
+		};
+		await Promise.all(Array.from({ length: PARALLEL_PAGES }, loadNextPages));
+		if (request !== pairingsRequest) return;
+		previous = [];
+		show(first);
 	} catch (error) {
 		if (request === pairingsRequest) pairings.error = error;
 	} finally {
