@@ -22,14 +22,18 @@ from pitstop.rules import create_rule as create_bank_rule
 
 PARTY_TYPES = ("Payable", "Receivable")
 
-MAX_LINES = 300
+# A busy account books 1000 lines in the default 90 days
+MAX_LINES = 2000
 # The page asks for its lines a page at a time, so the first ones show while the others are scored
 PAGE_LENGTH = 25
+# Long enough for a load to page through the period, short enough not to outlive it
+CONTEXT_SECONDS = 600
 # The picker lists every open document and filters them in the browser
 # ponytail: one payload of up to 500 rows, page it server-side if a company keeps more open
 SEARCH_LIMIT = 500
 # An operation the bank feed only announces is not booked yet: nothing to reconcile, nothing to count
 BOOKED_LINES = {"docstatus": 1, "status": ("!=", PENDING_STATUS)}
+OPEN_LINES = {"unallocated_amount": ("!=", 0)}
 
 
 @frappe.whitelist()
@@ -46,17 +50,47 @@ def get_bank_accounts() -> list[dict]:
 def get_pairings(bank_account: str, from_date: str, to_date: str, start: int = 0) -> dict:
 	"""The pairings of a page of the period's open lines, latest first; the first page also brings the rule
 	offers, drawn from every line the page would show."""
-	lines = get_lines(bank_account, from_date, to_date, {"unallocated_amount": ("!=", 0)})
+	lines = get_lines(bank_account, from_date, to_date, OPEN_LINES)
 	shown = lines[:MAX_LINES]
-	page = [as_matchable(line) for line in shown[cint(start) : cint(start) + PAGE_LENGTH]]
-	refused = get_refused([line.name for line in page])
-	context = AccountContext(page) if page else None
+	page = shown[cint(start) : cint(start) + PAGE_LENGTH]
 	return {
-		"pairings": [build_pairing(line, refused.get(line.name, []), context) for line in page],
+		"pairings": pair_lines(bank_account, from_date, shown, page, cint(start)),
 		"total": len(shown),
 		"truncated": len(lines) > MAX_LINES,
 		"rule_offers": rule_offers(bank_account, shown) if not cint(start) else None,
 	}
+
+
+@frappe.whitelist()
+def get_line_pairings(bank_account: str, from_date: str, to_date: str, bank_transactions: list[str]) -> list[dict]:
+	"""The pairings of some lines scored again, against fresh documents: once a validation consumed documents
+	they were paired with, or an undo put them back. Lines no longer open are left out."""
+	shown = get_lines(bank_account, from_date, to_date, OPEN_LINES)[:MAX_LINES]
+	wanted = set(bank_transactions)
+	return pair_lines(bank_account, from_date, shown, [line for line in shown if line.name in wanted], start=0)
+
+
+def pair_lines(bank_account: str, from_date: str, shown: list, lines: list, start: int) -> list[dict]:
+	"""The pairings of `lines`, scored with the account's context for the period's `shown` lines."""
+	if not lines:
+		return []
+	lines = [as_matchable(line) for line in lines]
+	refused = get_refused([line.name for line in lines])
+	context = account_context(bank_account, from_date, shown, start)
+	return [build_pairing(line, refused.get(line.name, []), context) for line in lines]
+
+
+def account_context(bank_account: str, from_date: str, lines: list, start: int) -> AccountContext:
+	"""What scoring reads about the account, built by a load's first page and reused by its next ones.
+
+	A load starts over at the first page, and a rescoring builds its own: both score against fresh documents.
+	"""
+	key = f"pitstop:account_context:{frappe.session.user}:{bank_account}:{from_date}"
+	context = frappe.cache.get_value(key) if start else None
+	if not context:
+		context = AccountContext([as_matchable(line) for line in lines])
+		frappe.cache.set_value(key, context, expires_in_sec=CONTEXT_SECONDS)
+	return context
 
 
 @frappe.whitelist(methods=["POST"])

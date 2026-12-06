@@ -363,6 +363,7 @@ const MANUAL_SECONDS_PER_LINE = 45;
 async function validate() {
 	if (!toValidate.value.length || reconcile.loading) return;
 	const keys = Object.fromEntries(toValidate.value.map((p) => [p.line.name, chosenFor(p).key]));
+	const consumed = new Set(toValidate.value.flatMap((p) => chosenFor(p).documents.map(documentKey)));
 	await reconcile.submit({ pairings: toValidate.value.map(asPayload) });
 	if (reconcile.error) {
 		toast.error(reconcile.error.message);
@@ -384,7 +385,57 @@ async function validate() {
 	}
 	done.forEach((result) => approved.delete(result.bank_transaction));
 	saveReview();
-	refresh();
+	const reconciled = new Set(done.map((result) => result.bank_transaction));
+	// A refused pairing may have failed on a document no longer open: its line is scored again too
+	const stale = lines.value.filter(
+		(pairing) =>
+			!reconciled.has(pairing.line.name) &&
+			(reconcile.data.some((result) => result.error && result.bank_transaction === pairing.line.name) ||
+				pairing.proposals.some((proposal) => proposal.documents.some((d) => consumed.has(documentKey(d))))),
+	);
+	refreshLines(reconciled, stale.map((pairing) => pairing.line.name));
+}
+
+const documentKey = (document) => `${document.doctype}:${document.name}`;
+
+// A validation changes only the lines it touched: the reconciled ones leave, and the ones paired with a document
+// it consumed are scored again. Scoring the whole period again takes a minute on a busy account.
+async function refreshLines(reconciled, stale) {
+	if (pairings.loading || !pairings.data) return refresh();
+	const request = pairingsRequest;
+	let rescored = [];
+	try {
+		rescored = stale.length
+			? await call("pitstop.api.get_line_pairings", {
+					bank_account: bankAccount.value,
+					from_date: period.value[0],
+					to_date: period.value[1],
+					bank_transactions: stale,
+				})
+			: [];
+	} catch (error) {
+		toast.error(error.messages?.[0] || error.message);
+		return refresh();
+	}
+	// A reload started meanwhile already brings every line
+	if (request !== pairingsRequest) return;
+	restoreReview(rescored);
+	const byName = new Map(rescored.map((pairing) => [pairing.line.name, pairing]));
+	// A stale line the rescoring left out was reconciled elsewhere meanwhile
+	const isGone = (name) => reconciled.has(name) || (stale.includes(name) && !byName.has(name));
+	const kept = pairings.data.pairings
+		.filter((pairing) => !isGone(pairing.line.name))
+		.map((pairing) => byName.get(pairing.line.name) || pairing);
+	pairings.data = {
+		...pairings.data,
+		total: kept.length,
+		pairings: kept,
+		rule_offers: pairings.data.rule_offers
+			.map((offer) => ({ ...offer, lines: offer.lines.filter((name) => !isGone(name)) }))
+			.filter((offer) => offer.lines.length),
+	};
+	monthlyProgress.reload();
+	reloadPeriodTotals();
 }
 
 const undoCall = useCall({

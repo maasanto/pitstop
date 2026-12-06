@@ -16,6 +16,7 @@ from pitstop.api import (
 	create_rule,
 	decline_rule_offer,
 	get_journal_entry_values,
+	get_line_pairings,
 	get_pairings,
 	get_period_totals,
 	reconcile_pairings,
@@ -220,6 +221,23 @@ class TestPairings(ERPNextTestSuite):
 		self.assertIsNone(results[0]["error"])
 		self.assertEqual(frappe.db.get_value("Bank Transaction", line.name, "unallocated_amount"), 0)
 		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), 0)
+
+	def test_a_validation_rescores_the_lines_that_proposed_the_invoice_it_paid(self):
+		invoice = self.create_invoice(789.12)
+		paying = self.create_line(789.12, f"VIR SEPA RECU /DE JOHN DOE /MOTIF {invoice.name}")
+		rival = self.create_line(789.12, "VIR SEPA RECU /DE JOHN DOE")
+		self.assertIn(invoice.name, self.by_document(rival, "level"))
+
+		with self.set_user(ACCOUNTANT):
+			best = self.pairing_of(paying)["proposals"][0]
+			reconcile_pairings([{"bank_transaction": paying.name, "documents": best["documents"]}])
+			rescored = get_line_pairings(
+				self.bank_account, str(PAYMENT_DATE), str(PAYMENT_DATE), [paying.name, rival.name]
+			)
+
+		self.assertEqual([pairing["line"]["name"] for pairing in rescored], [rival.name])
+		documents = {d["name"] for proposal in rescored[0]["proposals"] for d in proposal["documents"]}
+		self.assertNotIn(invoice.name, documents)
 
 	def create_year_of_lines(self, count, year_start):
 		return {
