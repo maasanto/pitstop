@@ -236,8 +236,21 @@ class SuggestionRanking:
 			corrected=similar_line_parties(label_words, self.account, corrections, ignored_accounts),
 			account_payers=account_parties(self.account, history, ignored_accounts),
 		)
+		# A party's documents all get its name grade: grade each party once per line, not once per document
+		name_grades = {}
 		for candidate in candidates:
-			self.score(candidate, evidence, label_words, vocabulary, learned, contacts)
+			party = (candidate.party_type, candidate.party, candidate.party_name)
+			if party not in name_grades:
+				name_grades[party] = name_grade(
+					self.label,
+					label_words,
+					self.bank_party_name,
+					candidate.party,
+					candidate.party_name,
+					contacts.get(party[:2], []),
+					vocabulary,
+				)
+			self.score(candidate, evidence, name_grades[party], learned)
 
 		suggestions = sorted(
 			(c for c in candidates if c.match_score >= SHOW_THRESHOLD and self.is_corroborated(c)),
@@ -246,20 +259,12 @@ class SuggestionRanking:
 		self.preselect([s for s in suggestions if proposal_key(s) not in refused])
 		return suggestions
 
-	def score(self, candidate, evidence, label_words, vocabulary, learned, contacts):
+	def score(self, candidate, evidence, name, learned):
 		party = (candidate.party_type, candidate.party)
 		signals = frappe._dict(
 			reference=evidence.get(candidate.name, 0),
 			amount=amount_grade(self.amount, candidate.signed_amount, candidate.grand_total),
-			name=name_grade(
-				self.label,
-				label_words,
-				self.bank_party_name,
-				candidate.party,
-				candidate.party_name,
-				contacts.get(party, []),
-				vocabulary,
-			),
+			name=name,
 			history=learned.payers.get(party, 0),
 			corrected=learned.corrected.get(party, 0),
 			days_after=self.days_after(candidate),
