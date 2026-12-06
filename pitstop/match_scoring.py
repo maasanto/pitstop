@@ -16,8 +16,8 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
-from rapidfuzz import fuzz
-from rapidfuzz.distance import DamerauLevenshtein
+from rapidfuzz import fuzz, process
+from rapidfuzz.distance import OSA, DamerauLevenshtein
 
 SHOW_THRESHOLD = 0.35
 PRESELECT_THRESHOLD = 0.8
@@ -290,6 +290,25 @@ class SearchedLabel:
 		for word in label.split():
 			position += len(word)
 			self.word_edges.add(position)
+		self._windows = {}
+
+	def min_window_distance(self, needle: str) -> int:
+		"""The fewest typos between the needle and any stretch of the label, capped past two.
+
+		Every open document's number is searched in every line's label: one rapidfuzz call per number, with OSA,
+		bit-parallel and ten times faster than Damerau-Levenshtein, which it only exceeds when a swapped pair is
+		edited again.
+		"""
+		if len(needle) not in self._windows:
+			self._windows[len(needle)] = [
+				self.compact[start : start + size]
+				for size in (len(needle) - 1, len(needle), len(needle) + 1)
+				for start in range(max(1, len(self.compact) - size + 1))
+			]
+		best = process.extractOne(
+			needle, self._windows[len(needle)], scorer=OSA.distance, score_cutoff=2
+		)
+		return best[1] if best else len(needle)
 
 
 def _reference_score(reference: Reference, label: SearchedLabel, series_words: frozenset) -> float:
@@ -307,7 +326,7 @@ def _reference_score(reference: Reference, label: SearchedLabel, series_words: f
 		len(reference.compact) >= MIN_LENGTH_FOR_ONE_TYPO
 		and fuzz.partial_ratio(reference.compact, label.compact) >= TYPO_SEARCH_PREFILTER
 	):
-		distance = _min_window_distance(reference.compact, label.compact)
+		distance = label.min_window_distance(reference.compact)
 		if distance == 1:
 			return ONE_TYPO
 		if distance == 2 and len(reference.compact) >= MIN_LENGTH_FOR_TWO_TYPOS:
@@ -348,18 +367,6 @@ def _year_and_counter_found(reference: Reference, label: str, series_words: froz
 		if not (preceding and preceding[0] in other_series):
 			return True
 	return False
-
-
-def _min_window_distance(needle: str, haystack: str) -> int:
-	# ponytail: brute-force sliding window, O(label length) per document; a deletion index if the
-	# indexed documents grow past ~10k.
-	best = len(needle)
-	for size in (len(needle) - 1, len(needle), len(needle) + 1):
-		for start in range(0, max(1, len(haystack) - size + 1)):
-			best = min(best, DamerauLevenshtein.distance(needle, haystack[start : start + size]))
-			if best == 0:
-				return 0
-	return best
 
 
 class Vocabulary:
