@@ -258,9 +258,6 @@ class ReferenceIndex:
 		]
 		self.typo_needles = [references[index].compact for index in self.typo_searched]
 
-	def __len__(self) -> int:
-		return len(self.references)
-
 	def evidence(self, label: str, amount: float, dates: list) -> dict[str, float]:
 		label = normalize(label)
 		searched = SearchedLabel(label, _numbers_outside_noise(label, amount, dates))
