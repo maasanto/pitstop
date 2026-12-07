@@ -73,8 +73,11 @@ async function loadPairings() {
 	Object.assign(pairings, { loading: true, error: null, scored: 0 });
 	focusedIndex.value = 0;
 	const show = (first) => {
+		// Pages land out of order: one shown before those above it would push the previous pairings out of place
+		const gap = pages.findIndex((page) => !page);
+		const inOrder = gap === -1 ? pages : pages.slice(0, gap);
 		// A line reconciled meanwhile shifts the next pages by one: the line seen twice is shown once
-		const loaded = new Map(pages.flat().map((pairing) => [pairing.line.name, pairing]));
+		const loaded = new Map(inOrder.flat().map((pairing) => [pairing.line.name, pairing]));
 		pairings.data = {
 			total: first.total,
 			truncated: first.truncated,
@@ -103,7 +106,8 @@ async function loadPairings() {
 		for (let start = length; length && start < first.total; start += length) starts.push(start);
 		let next = 0;
 		const loadNextPages = async () => {
-			while (next < starts.length) {
+			// A page that failed fails the load: the other workers start no more pages
+			while (next < starts.length && !pairings.error) {
 				const index = ++next;
 				if (!(await loadPage(index, starts[index - 1]))) return;
 				show(first);
@@ -410,13 +414,18 @@ async function validate() {
 	}
 	done.forEach((result) => approved.delete(result.bank_transaction));
 	saveReview();
-	const reconciled = new Set(done.map((result) => result.bank_transaction));
-	// A refused pairing may have failed on a document no longer open: its line is scored again too
+	const reconciled = new Set(done.filter((result) => !result.is_open).map((result) => result.bank_transaction));
+	// Scored again: a line whose pairing failed, maybe on a document no longer open; a line partly reconciled, for
+	// the rest; and a line paired with a document the validation consumed, by the scorer or by hand
 	const stale = lines.value.filter(
 		(pairing) =>
 			!reconciled.has(pairing.line.name) &&
-			(reconcile.data.some((result) => result.error && result.bank_transaction === pairing.line.name) ||
-				pairing.proposals.some((proposal) => proposal.documents.some((d) => consumed.has(documentKey(d))))),
+			(reconcile.data.some(
+				(result) => (result.error || result.is_open) && result.bank_transaction === pairing.line.name,
+			) ||
+				[...pairing.proposals, chosen[pairing.line.name]].some((proposal) =>
+					proposal?.documents.some((d) => consumed.has(documentKey(d))),
+				)),
 	);
 	refreshLines(reconciled, stale.map((pairing) => pairing.line.name));
 }
