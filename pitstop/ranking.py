@@ -22,6 +22,7 @@ from pitstop.match_scoring import (
 	YEAR_AND_COUNTER,
 	PastLine,
 	Reference,
+	ReferenceIndex,
 	Vocabulary,
 	account_parties,
 	amount_grade,
@@ -32,7 +33,6 @@ from pitstop.match_scoring import (
 	is_damped,
 	is_identifier,
 	name_grade,
-	reference_evidence,
 	shared_accounts,
 	similar_line_parties,
 )
@@ -70,7 +70,7 @@ class AccountContext:
 		self.vocabulary = Vocabulary(
 			[line.label for line in self.account_lines], get_party_names(self.contacts)
 		)
-		self.references = self.get_references()
+		self.references = ReferenceIndex(self.get_references())
 		self.history, self.corrections = self.get_history()
 
 	def get_candidates(self):
@@ -227,7 +227,7 @@ class SuggestionRanking:
 
 		contacts, vocabulary = context.contacts, context.vocabulary
 		label_words = vocabulary.label_words(self.label)
-		evidence = reference_evidence(self.label, context.references, self.amount, self.dates)
+		evidence = context.references.evidence(self.label, self.amount, self.dates)
 		history = self.others(context.history)
 		corrections = self.others(context.corrections)
 		ignored_accounts = shared_accounts(history)
@@ -236,8 +236,21 @@ class SuggestionRanking:
 			corrected=similar_line_parties(label_words, self.account, corrections, ignored_accounts),
 			account_payers=account_parties(self.account, history, ignored_accounts),
 		)
+		# A party's documents all get its name grade: grade each party once per line, not once per document
+		name_grades, texts = {}, reason_texts()
 		for candidate in candidates:
-			self.score(candidate, evidence, label_words, vocabulary, learned, contacts)
+			party = (candidate.party_type, candidate.party, candidate.party_name)
+			if party not in name_grades:
+				name_grades[party] = name_grade(
+					self.label,
+					label_words,
+					self.bank_party_name,
+					candidate.party,
+					candidate.party_name,
+					contacts.get(party[:2], []),
+					vocabulary,
+				)
+			self.score(candidate, evidence, name_grades[party], learned, texts)
 
 		suggestions = sorted(
 			(c for c in candidates if c.match_score >= SHOW_THRESHOLD and self.is_corroborated(c)),
@@ -246,20 +259,12 @@ class SuggestionRanking:
 		self.preselect([s for s in suggestions if proposal_key(s) not in refused])
 		return suggestions
 
-	def score(self, candidate, evidence, label_words, vocabulary, learned, contacts):
+	def score(self, candidate, evidence, name, learned, texts):
 		party = (candidate.party_type, candidate.party)
 		signals = frappe._dict(
 			reference=evidence.get(candidate.name, 0),
 			amount=amount_grade(self.amount, candidate.signed_amount, candidate.grand_total),
-			name=name_grade(
-				self.label,
-				label_words,
-				self.bank_party_name,
-				candidate.party,
-				candidate.party_name,
-				contacts.get(party, []),
-				vocabulary,
-			),
+			name=name,
 			history=learned.payers.get(party, 0),
 			corrected=learned.corrected.get(party, 0),
 			days_after=self.days_after(candidate),
@@ -273,7 +278,8 @@ class SuggestionRanking:
 				same_account=party in learned.account_payers,
 				is_near=self.is_near(candidate),
 				days_overdue=self.days_overdue(candidate),
-			)
+			),
+			texts,
 		)
 
 	def preselect(self, suggestions):
@@ -473,7 +479,25 @@ def get_document_parties(links):
 	return parties
 
 
-def describe_signals(signals):
+def reason_texts() -> dict[str, str]:
+	"""Each reason's description, translated once per line rather than once per document scored."""
+	return {
+		"same_amount": _("Same amount"),
+		"close_amount": _("Close amount"),
+		"number": _("Number in the label"),
+		"similar_number": _("Similar number in the label"),
+		"name": _("Name in the label"),
+		"contact": _("Contact in the label"),
+		"same_account": _("Same account as past payments"),
+		"recognized": _("Recognized from past payments"),
+		"corrected": _("You picked another party for similar lines"),
+		"near": _("Posted near the payment"),
+		"after": _("Posted well after the payment"),
+		"before": _("Posted well before the payment"),
+	}
+
+
+def describe_signals(signals, texts):
 	"""Why a document is suggested: one entry per signal, drawn as a hint with its description on hover."""
 	reasons = []
 	if signals.amount:
@@ -482,7 +506,7 @@ def describe_signals(signals):
 			{
 				"signal": "amount",
 				"exact": exact,
-				"description": _("Same amount") if exact else _("Close amount"),
+				"description": texts["same_amount" if exact else "close_amount"],
 			}
 		)
 	if signals.reference:
@@ -491,7 +515,7 @@ def describe_signals(signals):
 			{
 				"signal": "reference",
 				"exact": exact,
-				"description": _("Number in the label") if exact else _("Similar number in the label"),
+				"description": texts["number" if exact else "similar_number"],
 			}
 		)
 	if signals.name:
@@ -500,7 +524,7 @@ def describe_signals(signals):
 			{
 				"signal": "name",
 				"exact": exact,
-				"description": _("Name in the label") if exact else _("Contact in the label"),
+				"description": texts["name" if exact else "contact"],
 			}
 		)
 	if signals.history:
@@ -508,9 +532,7 @@ def describe_signals(signals):
 			{
 				"signal": "history",
 				"exact": True,
-				"description": _("Same account as past payments")
-				if signals.same_account
-				else _("Recognized from past payments"),
+				"description": texts["same_account" if signals.same_account else "recognized"],
 			}
 		)
 	if is_damped(signals.reference, signals.corrected):
@@ -520,16 +542,16 @@ def describe_signals(signals):
 				"signal": "corrected",
 				"exact": False,
 				"against": True,
-				"description": _("You picked another party for similar lines"),
+				"description": texts["corrected"],
 			}
 		)
 	if signals.is_near:
-		reasons.append({"signal": "date", "exact": True, "description": _("Posted near the payment")})
+		reasons.append({"signal": "date", "exact": True, "description": texts["near"]})
 	elif signals.days_after > MAX_DAYS_POSTED_AFTER_PAYMENT:
 		# A disagreement even when the score ignores it, like a different amount
-		reasons.append(date_mismatch(_("Posted well after the payment")))
+		reasons.append(date_mismatch(texts["after"]))
 	elif signals.days_overdue > AMOUNT_ALONE_DAYS_BEFORE:
-		reasons.append(date_mismatch(_("Posted well before the payment")))
+		reasons.append(date_mismatch(texts["before"]))
 	return reasons
 
 

@@ -13,11 +13,11 @@ import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 
-from rapidfuzz import fuzz
-from rapidfuzz.distance import DamerauLevenshtein
+from rapidfuzz import fuzz, process
+from rapidfuzz.distance import OSA, DamerauLevenshtein
 
 SHOW_THRESHOLD = 0.35
 PRESELECT_THRESHOLD = 0.8
@@ -99,6 +99,8 @@ MAX_SETTLEMENT_FEE = 0.035
 MAX_RUN_DELAY = 45
 
 
+# Each line's label and every party's name are normalized again for each document scored against them
+@lru_cache(maxsize=GLUED_NAMES_CACHE_SIZE)
 def normalize(text: str | None) -> str:
 	text = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().upper()
 	return re.sub(r"[^A-Z0-9]+", " ", text).strip()
@@ -203,7 +205,7 @@ class Reference:
 	counter: str
 	words: tuple
 
-	@property
+	@cached_property
 	def letters(self) -> str:
 		return "".join(word for word in self.words if word.isalpha())
 
@@ -241,19 +243,70 @@ def reference_evidence(
 	The search runs over open AND closed documents: a typo landing between two consecutive invoice
 	numbers, or on an invoice already paid, must not count as a match for an open neighbour.
 	"""
-	label = normalize(label)
-	searched = SearchedLabel(label, _numbers_outside_noise(label, amount, dates))
-	series_words = frozenset(word for ref in references for word in ref.words if word.isalpha())
-	scores = {}
-	for reference in references:
-		score = _reference_score(reference, searched, series_words)
-		if score > scores.get(reference.key, 0):
-			scores[reference.key] = score
-	if not scores:
-		return {}
-	top = max(scores.values())
-	contenders = [key for key, score in scores.items() if score >= top - TIE_MARGIN]
-	return {key: scores[key] / len(contenders) for key in contenders}
+	return ReferenceIndex(references).evidence(label, amount, dates)
+
+
+class ReferenceIndex:
+	"""The document numbers searched in every line's label, with what the search draws from all of them
+	computed once for every line of the account."""
+
+	def __init__(self, references: list[Reference]):
+		self.references = references
+		self.series_words = frozenset(word for ref in references for word in ref.words if word.isalpha())
+		self.typo_searched = [
+			index for index, ref in enumerate(references) if len(ref.compact) >= MIN_LENGTH_FOR_ONE_TYPO
+		]
+		self.typo_needles = [references[index].compact for index in self.typo_searched]
+
+	def evidence(self, label: str, amount: float, dates: list) -> dict[str, float]:
+		label = normalize(label)
+		searched = SearchedLabel(label, _numbers_outside_noise(label, amount, dates))
+		typos = self.typo_distances(searched)
+		scores = {}
+		for index, reference in enumerate(self.references):
+			# Every form but a typo holds the number or its counter verbatim
+			if (
+				index not in typos
+				and reference.counter not in searched.compact
+				and reference.compact not in searched.compact
+			):
+				continue
+			score = _reference_score(reference, searched, self.series_words, typos.get(index))
+			if score > scores.get(reference.key, 0):
+				scores[reference.key] = score
+		if not scores:
+			return {}
+		top = max(scores.values())
+		contenders = [key for key, score in scores.items() if score >= top - TIE_MARGIN]
+		return {key: scores[key] / len(contenders) for key in contenders}
+
+	def typo_distances(self, label: "SearchedLabel") -> dict[int, int]:
+		"""Reference index -> typos between its number and the closest stretch of the label, two at most.
+
+		One rapidfuzz call screens every number: a partial ratio under the prefilter cannot be two typos away.
+		Then one call per stretch of the label measures the numbers left, with OSA: bit-parallel and ten times
+		faster than Damerau-Levenshtein, which it only exceeds when a swapped pair is edited again.
+		"""
+		near = process.extract(
+			label.compact,
+			self.typo_needles,
+			scorer=fuzz.partial_ratio,
+			score_cutoff=TYPO_SEARCH_PREFILTER,
+			limit=None,
+		)
+		by_length = defaultdict(list)
+		for needle, _score, position in near:
+			by_length[len(needle)].append((self.typo_searched[position], needle))
+		distances = {}
+		for length, numbers in by_length.items():
+			needles = [needle for _index, needle in numbers]
+			for window in label.windows(length):
+				for _needle, distance, position in process.extract(
+					window, needles, scorer=OSA.distance, score_cutoff=2, limit=None
+				):
+					index = numbers[position][0]
+					distances[index] = min(distance, distances.get(index, distance))
+		return distances
 
 
 def is_identifier(number: str, compact_labels: list[str]) -> bool:
@@ -266,8 +319,20 @@ def is_identifier(number: str, compact_labels: list[str]) -> bool:
 	compact_number = "".join(number_words)
 	if not 0 < len(number_words) <= MAX_IDENTIFIER_WORDS or sum(char.isdigit() for char in compact_number) < 3:
 		return False
-	labels_containing = sum(compact_number in label for label in compact_labels)
-	return labels_containing <= max(3, COMMON_LABEL_WORD_SHARE * len(compact_labels))
+	most = max(3, COMMON_LABEL_WORD_SHARE * len(compact_labels))
+	return _labels_containing(compact_number, "\n".join(compact_labels), most) <= most
+
+
+def _labels_containing(needle: str, labels: str, most: float) -> int:
+	"""How many of the newline-separated labels hold the needle, counting no further than past `most`: every
+	document number is looked for in every label of the account."""
+	count, start = 0, 0
+	while count <= most and (found := labels.find(needle, start)) != -1:
+		count += 1
+		start = labels.find("\n", found) + 1
+		if not start:
+			break
+	return count
 
 
 def _numbers_outside_noise(label: str, amount: float, dates: list) -> list[str]:
@@ -291,8 +356,18 @@ class SearchedLabel:
 			position += len(word)
 			self.word_edges.add(position)
 
+	def windows(self, length: int) -> set[str]:
+		"""The stretches of the label a number of this length can be typed as: one character more or less."""
+		return {
+			self.compact[start : start + size]
+			for size in (length - 1, length, length + 1)
+			for start in range(max(1, len(self.compact) - size + 1))
+		}
 
-def _reference_score(reference: Reference, label: SearchedLabel, series_words: frozenset) -> float:
+
+def _reference_score(
+	reference: Reference, label: SearchedLabel, series_words: frozenset, typos: int | None
+) -> float:
 	if len(reference.compact) >= 4 and _contains_whole_number(label, reference.compact):
 		return EXACT
 	# The counter's digits appear verbatim in any year-and-counter form: skip the regexes otherwise
@@ -303,15 +378,10 @@ def _reference_score(reference: Reference, label: SearchedLabel, series_words: f
 		and _year_and_counter_found(reference, label.text, series_words)
 	):
 		return YEAR_AND_COUNTER
-	if (
-		len(reference.compact) >= MIN_LENGTH_FOR_ONE_TYPO
-		and fuzz.partial_ratio(reference.compact, label.compact) >= TYPO_SEARCH_PREFILTER
-	):
-		distance = _min_window_distance(reference.compact, label.compact)
-		if distance == 1:
-			return ONE_TYPO
-		if distance == 2 and len(reference.compact) >= MIN_LENGTH_FOR_TWO_TYPOS:
-			return TWO_TYPOS
+	if typos == 1:
+		return ONE_TYPO
+	if typos == 2 and len(reference.compact) >= MIN_LENGTH_FOR_TWO_TYPOS:
+		return TWO_TYPOS
 	if len(reference.counter) >= 3 and any(run.lstrip("0") == reference.counter for run in label.runs):
 		return BARE_COUNTER
 	return 0.0
@@ -348,18 +418,6 @@ def _year_and_counter_found(reference: Reference, label: str, series_words: froz
 		if not (preceding and preceding[0] in other_series):
 			return True
 	return False
-
-
-def _min_window_distance(needle: str, haystack: str) -> int:
-	# ponytail: brute-force sliding window, O(label length) per document; a deletion index if the
-	# indexed documents grow past ~10k.
-	best = len(needle)
-	for size in (len(needle) - 1, len(needle), len(needle) + 1):
-		for start in range(0, max(1, len(haystack) - size + 1)):
-			best = min(best, DamerauLevenshtein.distance(needle, haystack[start : start + size]))
-			if best == 0:
-				return 0
-	return best
 
 
 class Vocabulary:

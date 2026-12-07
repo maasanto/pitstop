@@ -22,14 +22,18 @@ from pitstop.rules import create_rule as create_bank_rule
 
 PARTY_TYPES = ("Payable", "Receivable")
 
-MAX_LINES = 300
+# A busy account books 1000 lines in the default 90 days
+MAX_LINES = 2000
 # The page asks for its lines a page at a time, so the first ones show while the others are scored
 PAGE_LENGTH = 25
+# Long enough for a load to page through the period, short enough not to outlive it
+CONTEXT_SECONDS = 600
 # The picker lists every open document and filters them in the browser
 # ponytail: one payload of up to 500 rows, page it server-side if a company keeps more open
 SEARCH_LIMIT = 500
 # An operation the bank feed only announces is not booked yet: nothing to reconcile, nothing to count
 BOOKED_LINES = {"docstatus": 1, "status": ("!=", PENDING_STATUS)}
+OPEN_LINES = {"unallocated_amount": ("!=", 0)}
 
 
 @frappe.whitelist()
@@ -46,17 +50,51 @@ def get_bank_accounts() -> list[dict]:
 def get_pairings(bank_account: str, from_date: str, to_date: str, start: int = 0) -> dict:
 	"""The pairings of a page of the period's open lines, latest first; the first page also brings the rule
 	offers, drawn from every line the page would show."""
-	lines = get_lines(bank_account, from_date, to_date, {"unallocated_amount": ("!=", 0)})
+	lines = get_lines(bank_account, from_date, to_date, OPEN_LINES)
 	shown = lines[:MAX_LINES]
-	page = [as_matchable(line) for line in shown[cint(start) : cint(start) + PAGE_LENGTH]]
-	refused = get_refused([line.name for line in page])
-	context = AccountContext(page) if page else None
+	start = cint(start)
+	page = shown[start : start + PAGE_LENGTH]
 	return {
-		"pairings": [build_pairing(line, refused.get(line.name, []), context) for line in page],
+		"pairings": pair_lines(page, account_context(bank_account, from_date, to_date, shown, start))
+		if page
+		else [],
 		"total": len(shown),
 		"truncated": len(lines) > MAX_LINES,
-		"rule_offers": rule_offers(bank_account, shown) if not cint(start) else None,
+		"rule_offers": rule_offers(bank_account, shown) if not start else None,
 	}
+
+
+@frappe.whitelist()
+def get_line_pairings(bank_account: str, from_date: str, to_date: str, bank_transactions: list[str]) -> list[dict]:
+	"""The pairings of some lines scored again, against fresh documents: once a validation consumed documents
+	they were paired with, or left them partly open. Lines no longer open are left out."""
+	shown = get_lines(bank_account, from_date, to_date, OPEN_LINES)[:MAX_LINES]
+	wanted = set(bank_transactions)
+	lines = [line for line in shown if line.name in wanted]
+	return pair_lines(lines, AccountContext([as_matchable(line) for line in shown])) if lines else []
+
+
+def pair_lines(lines: list, context: AccountContext) -> list[dict]:
+	lines = [as_matchable(line) for line in lines]
+	refused = get_refused([line.name for line in lines])
+	return [build_pairing(line, refused.get(line.name, []), context) for line in lines]
+
+
+def account_context(
+	bank_account: str, from_date: str, to_date: str, lines: list, start: int
+) -> AccountContext:
+	"""What scoring reads about the account, built by a load's first page and reused by its next ones.
+
+	A load starts over at the first page: it scores against fresh documents.
+	"""
+	key = f"pitstop:account_context:{frappe.session.user}:{bank_account}:{from_date}:{to_date}"
+	context = frappe.cache.get_value(key) if start else None
+	if not context:
+		context = AccountContext([as_matchable(line) for line in lines])
+		# Pickling it delays the page: only worth it when a next page reads it
+		if start + PAGE_LENGTH < len(lines):
+			frappe.cache.set_value(key, context, expires_in_sec=CONTEXT_SECONDS)
+	return context
 
 
 @frappe.whitelist(methods=["POST"])
@@ -121,6 +159,8 @@ def reconcile_pairings(pairings: list[dict]) -> list[dict]:
 				"error": None,
 				"created": [{"doctype": doctype, "name": voucher} for doctype, voucher in sorted(created)],
 				"undoable": not (is_file and cleared_file(name)),
+				# Documents worth less than the line leave the rest of it to pair
+				"is_open": bool(flt(frappe.db.get_value("Bank Transaction", name, "unallocated_amount"))),
 			}
 		)
 	return results
