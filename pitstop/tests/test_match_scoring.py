@@ -120,6 +120,32 @@ class TestSignalGrades(ERPNextTestSuite):
 		self.assertEqual(grade("VIR SEPA JEANNEDUPONT", "Jean Dupont"), 0.0, "another person, one letter away")
 		self.assertEqual(grade("REMISE TPE 0412", "T.P.E."), 0.0, "initials glued are a card label word")
 
+	def test_a_name_the_bank_cut_off_is_found(self):
+		parties = ["Francisco Perez Engineering", "Francisco Perez", "Francisco Garcia", "Engineering Co"]
+		parties += ["Martinez Dupont", "Dupont Dupontel"]
+		# Three parties share the first name, and their payments print it: it names none of them. The regular
+		# payer's cut-off word recurs too.
+		labels = [f"VIR SEPA FRANCISCO GARCIA LOYER {month}" for month in range(50)]
+		labels += [f"VIR SEPA FRANCISCO PEREZ ENGIN {month}" for month in range(12)]
+		vocabulary = Vocabulary(labels, parties)
+
+		def grade(label, party_name, bank_party_name=None):
+			return name_grade(
+				label, vocabulary.label_words(label), bank_party_name, party_name, party_name, [], vocabulary
+			)
+
+		self.assertEqual(grade("VIR SEPA FRANCISCO PEREZ ENGIN", "Francisco Perez Engineering"), 1.0)
+		self.assertEqual(grade("VIR SEPA FRANCISCO PEREZ ENGIN", "Francisco Perez"), 1.0)
+		self.assertEqual(
+			grade("FRANCISCO PEREZ ENGIN LOYER 0412", "Francisco Perez Engineering", "FRANCISCO PEREZ ENGIN"),
+			1.0,
+			"cut off at the end of the bank's party name",
+		)
+		self.assertEqual(grade("VIR SEPA ENGIN", "Engineering Co"), 0.0, "a cut-off word alone names nobody")
+		self.assertEqual(grade("VIR SEPA PEREZ ENGI", "Francisco Perez Engineering"), 0.0, "too short a start")
+		self.assertEqual(grade("VIR SEPA MARTIN DUPONT", "Martinez Dupont"), 0.0, "MARTIN is a whole name")
+		self.assertEqual(grade("VIR SEPA DUPONT", "Dupont Dupontel"), 0.0, "one word is no two words")
+
 	def test_legal_forms_titles_and_articles_name_nobody_in_french_and_english(self):
 		vocabulary = Vocabulary(
 			[],
