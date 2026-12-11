@@ -67,6 +67,8 @@ jobs:
           bench new-site --db-root-password root --admin-password admin test_site
           bench --site test_site install-app payments erpnext pitstop
           bench --site test_site set-config allow_tests true
+          # erpnext's test bootstrap links to a Supplier role that a fresh install does not create
+          bench --site test_site execute frappe.client.insert --kwargs '{"doc": {"doctype": "Role", "role_name": "Supplier", "desk_access": 0}}'
         env:
           CI: "Yes"
 
