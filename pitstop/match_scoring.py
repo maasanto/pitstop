@@ -42,6 +42,8 @@ NAME_IN_LABEL = 1.0
 CONTACT_IN_LABEL = 0.8
 SURNAME_IN_LABEL = 0.4
 SAME_WORD_RATIO = 90  # rapidfuzz ratio above which two words are the same word misspelt
+# Shorter starts of a word, `ENG` or `INTE`, begin too many other words
+MIN_TRUNCATED_WORD_LENGTH = 5
 
 EXACT = 1.0
 YEAR_AND_COUNTER = 0.9
@@ -459,6 +461,9 @@ def name_grade(
 	found = {word for word in name_words if _word_found(word, label_words)}
 	if name_words and len(found) >= min(2, len(name_words)):
 		return NAME_IN_LABEL
+	# A cut-off word only backs up a word found whole: `ENGIN` alone would name every `Engineering`
+	if found and _cut_off_word_found(name_words - found, found, label, bank_party_name):
+		return NAME_IN_LABEL
 	# Exactly, without typo tolerance: `JEANDUPONT` is one letter away from `JEANNEDUPONT`, another person
 	if glued_names(party_name) & label_words:
 		return NAME_IN_LABEL
@@ -497,6 +502,21 @@ def _word_found(word: str, label_words: set[str]) -> bool:
 	return word in label_words or (
 		len(word) >= 5 and any(fuzz.ratio(word, other) >= SAME_WORD_RATIO for other in label_words)
 	)
+
+
+def _cut_off_word_found(missing: set[str], found: set[str], label: str, bank_party_name: str | None) -> bool:
+	"""A missing name word cut off where a bank cuts a name at its field width, at the end of the label or of
+	its party name: `FRANCISCO PEREZ ENGIN` for Engineering.
+
+	Only at the end: in the middle, `MARTIN` is a whole name, not Martinez cut off. Unlike the words found whole,
+	no rarity check: a regular payer's cut-off word recurs in every label, and the name word was checked already.
+	"""
+	ends = {
+		field_words[-1]
+		for field_words in (normalize(label).split(), normalize(bank_party_name).split())
+		if field_words and len(field_words[-1]) >= MIN_TRUNCATED_WORD_LENGTH and field_words[-1] not in found
+	}
+	return any(word.startswith(end) for word in missing for end in ends)
 
 
 @dataclass(frozen=True)
