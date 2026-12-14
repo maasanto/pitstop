@@ -9,7 +9,7 @@ from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool 
 from erpnext.accounts.doctype.bank_transaction.bank_transaction import PENDING_STATUS
 from erpnext.accounts.page.bank_reconciliation.auto_bank_reconciliation import auto_bank_reconciliation
 from erpnext.tests.utils import ERPNextTestSuite
-from frappe.utils import add_days
+from frappe.utils import add_days, now
 
 from pitstop.api import (
 	accept_rule_offer,
@@ -613,6 +613,7 @@ class TestPairings(ERPNextTestSuite):
 		failing_line = self.create_line(111.11, f"VIR JOHN DOE {failing.name}")
 		working_line = self.create_line(222.22, f"VIR JOHN DOE {working.name}")
 		frappe.db.set_single_value("Accounts Settings", SETTING, 1)
+		started = now()
 
 		def crash_on_failing_line(rows):
 			if frappe.parse_json(rows)[0]["name"] == failing_line.name:
@@ -624,7 +625,13 @@ class TestPairings(ERPNextTestSuite):
 
 		self.assertEqual(frappe.db.get_value("Bank Transaction", failing_line.name, "unallocated_amount"), 111.11)
 		self.assertEqual(frappe.db.get_value("Bank Transaction", working_line.name, "unallocated_amount"), 0)
-		self.assertTrue(frappe.db.exists("Error Log", {"reference_name": failing_line.name}))
+		# Error Log may live outside the primary database, which frappe.db cannot see, and its rows outlive the
+		# test's rollback while line names are reused, hence frappe.get_all and the creation filter
+		self.assertTrue(
+			frappe.get_all(
+				"Error Log", filters={"reference_name": failing_line.name, "creation": (">=", started)}, limit=1
+			)
+		)
 
 	def test_a_label_always_booked_on_one_account_is_offered_as_a_rule(self):
 		account = self.expense_accounts()[0]
