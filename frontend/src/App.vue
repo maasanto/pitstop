@@ -266,7 +266,7 @@ function refuse(pairing) {
 	refused[name] = [...(refused[name] || []), proposal.key];
 	toast(__("Lead refused: {0}", [leadLabel(proposal)]), {
 		duration: 10000,
-		action: { label: __("Undo"), onClick: () => restoreLead(pairing, proposal.key) },
+		action: { label: __("Undo"), onClick: () => undoRefusal(name, [proposal.key]) },
 	});
 	delete chosen[name];
 	approved.delete(name);
@@ -277,24 +277,43 @@ function refuse(pairing) {
 	if (index !== -1) focusedIndex.value = index;
 	moveFocus(0);
 	openSearch(pairing);
+	search.isAfterRefusal = true;
+}
+
+// None of the leads fits and the user has no document to pick: the line waits without proposal
+function refuseAllLeads(pairing) {
+	const name = pairing.line.name;
+	const before = refused[name] || [];
+	const others = pairing.proposals.map((proposal) => proposal.key).filter((key) => !before.includes(key));
+	// The refused lead was the only one: its own toast already undoes it
+	if (!others.length) return;
+	refused[name] = [...before, ...others];
+	saveRefusals(name);
+	moveFocus(0);
+	toast(__("No lead fits: line moved to Without proposal"), {
+		duration: 10000,
+		action: { label: __("Undo"), onClick: () => undoRefusal(name, others) },
+	});
 }
 
 function restoreLeads(pairing) {
-	delete refused[pairing.line.name];
+	refused[pairing.line.name] = [];
 	saveRefusals(pairing.line.name);
 }
 
-function restoreLead(pairing, key) {
-	const name = pairing.line.name;
-	refused[name] = refused[name]?.filter((refusedKey) => refusedKey !== key);
+// The line may have left the page since, its refusals with it: saving without them would delete them all
+function undoRefusal(name, keys) {
+	refused[name] = (refused[name] || lastSavedRefusals[name]).filter((key) => !keys.includes(key));
 	saveRefusals(name);
 }
 
 // Refusals live on the server, where they follow the line to every browser and teach the matcher. A line's
 // saves are chained: two quick changes must land in the order they were made.
 const refusalSaves = {};
+const lastSavedRefusals = {};
 function saveRefusals(name) {
 	const proposals = [...(refused[name] || [])];
+	lastSavedRefusals[name] = proposals;
 	refusalSaves[name] = (refusalSaves[name] || Promise.resolve())
 		.then(() => call("pitstop.api.set_refused_proposals", { bank_transaction: name, proposals }))
 		.catch((error) => toast.error(error.messages?.[0] || error.message));
@@ -349,9 +368,8 @@ function restoreReview(pagePairings) {
 	for (const pairing of pagePairings) {
 		const name = pairing.line.name;
 		delete chosen[name];
-		delete refused[name];
 		approved.delete(name);
-		if (pairing.refused.length) refused[name] = [...pairing.refused];
+		refused[name] = [...pairing.refused];
 		const proposal = pairing.proposals.find((candidate) => candidate.key === saved[name]);
 		if (proposal) {
 			chosen[name] = proposal;
@@ -573,11 +591,14 @@ watch(
 	(isOpen) => isOpen || Object.assign(lookup, { doctype: null, name: null }),
 );
 
-const search = reactive({ open: false, pairing: null });
+const search = reactive({ open: false, pairing: null, isAfterRefusal: false });
 function openSearch(pairing) {
-	search.pairing = pairing;
-	search.open = true;
+	Object.assign(search, { open: true, pairing, isAfterRefusal: false });
 }
+// A reload or a rescoring may replace the line's leads while the dialog is open
+const searchedPairing = computed(
+	() => lines.value.find((pairing) => pairing.line.name === search.pairing?.line.name) || search.pairing,
+);
 
 function unmatchedActions(pairing) {
 	return [
@@ -642,7 +663,7 @@ const SHORTCUTS = [
 ];
 
 function moveFocus(step) {
-	focusedIndex.value = Math.min(Math.max(focusedIndex.value + step, 0), ordered.value.length - 1);
+	focusedIndex.value = Math.max(Math.min(focusedIndex.value + step, ordered.value.length - 1), 0);
 	nextTick(() =>
 		document.getElementById(`line-${focusedPairing.value?.line.name}`)?.scrollIntoView({ block: "nearest" }),
 	);
@@ -1067,11 +1088,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 		<PreviewDialog v-model:open="preview.open" :document="preview.document" />
 		<SearchDialog
 			v-model:open="search.open"
-			:line="search.pairing?.line"
-			:leads="search.pairing?.proposals"
-			:current-key="search.pairing && chosenFor(search.pairing)?.key"
-			:refused="refused[search.pairing?.line.name] || []"
-			@choose="choose(search.pairing, $event)"
+			:line="searchedPairing?.line"
+			:leads="searchedPairing?.proposals"
+			:current-key="searchedPairing && chosenFor(searchedPairing)?.key"
+			:refused="refused[searchedPairing?.line.name] || []"
+			:is-after-refusal="search.isAfterRefusal"
+			@choose="choose(searchedPairing, $event)"
+			@refuse-all="refuseAllLeads(searchedPairing)"
 			@preview="showPreview"
 		/>
 		<RuleDialog v-model:open="rule.open" :line="rule.line" @created="refresh" />
