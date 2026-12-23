@@ -477,6 +477,23 @@ class TestPairings(ERPNextTestSuite):
 		self.assertEqual(self.pairing_of(line)["refused"], [f"Sales Invoice:{acme_invoice.name}"])
 		self.assertEqual(self.by_document(line, "level")[globex_invoice.name], "high")
 
+	def test_a_line_whose_every_lead_is_refused_comes_back_without_proposal(self):
+		self.create_invoice(734.15)
+		self.create_invoice(734.16)
+		line = self.create_line(734.15, "VIR SEPA RECU /DE JOHN DOE")
+		leads = [proposal["key"] for proposal in self.pairing_of(line)["proposals"]]
+		self.assertGreater(len(leads), 1)
+
+		with self.set_user(ACCOUNTANT):
+			set_refused_proposals(line.name, leads)
+
+		pairing = self.pairing_of(line)
+		self.assertCountEqual(pairing["refused"], leads)
+		self.assertFalse(
+			{proposal["key"] for proposal in pairing["proposals"]} - set(pairing["refused"]),
+			"refusing the leads must not bring up new ones",
+		)
+
 	def test_an_invoice_posted_weeks_after_the_payment_no_longer_ties_with_one_posted_before(self):
 		globex = self.get_customer("Globex Leasing", contact=("Jane", "Roe"))
 		earlier_invoice = self.create_invoice(318.20, posting_date=add_days(PAYMENT_DATE, -7))
