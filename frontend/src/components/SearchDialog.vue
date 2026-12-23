@@ -12,9 +12,11 @@ const props = defineProps({
 	leads: { type: Array, default: () => [] },
 	currentKey: { type: String, default: null },
 	refused: { type: Array, default: () => [] },
+	// Opened by refusing a lead: the user may leave without picking another document
+	isAfterRefusal: { type: Boolean, default: false },
 });
 const open = defineModel("open", { type: Boolean, default: false });
-const emit = defineEmits(["choose", "preview"]);
+const emit = defineEmits(["choose", "preview", "refuse-all"]);
 
 const query = ref("");
 const results = useCall({
@@ -61,6 +63,11 @@ function actionLabel(proposal) {
 
 function choose(proposal) {
 	emit("choose", proposal);
+	open.value = false;
+}
+
+function refuseAll() {
+	emit("refuse-all");
 	open.value = false;
 }
 </script>
@@ -153,6 +160,16 @@ function choose(proposal) {
 					@click="choose(pickedProposal())"
 				/>
 			</div>
+		</div>
+		<div
+			v-else-if="isAfterRefusal"
+			class="mt-4 flex flex-wrap items-center gap-3 border-t border-outline-gray-1 pt-4"
+		>
+			<!-- On the left: the refusal's toast covers the bottom right corner -->
+			<Button icon-left="lucide-thumbs-down" :label="__('None of these')" @click="refuseAll" />
+			<span class="text-p-sm text-ink-gray-6">
+				{{ __("No document to pick? The line will wait in Without proposal.") }}
+			</span>
 		</div>
 	</Dialog>
 </template>
