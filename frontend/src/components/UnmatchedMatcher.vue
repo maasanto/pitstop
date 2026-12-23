@@ -11,8 +11,10 @@ import ProposalOption from "./ProposalOption.vue";
 
 const props = defineProps({
 	pairings: { type: Array, required: true },
-	// The ⋯ menu of a line: record a rule, create a payment or a journal entry
+	// The ⋯ menu of a line: record a rule, or create its document
 	actionsFor: { type: Function, required: true },
+	// The latter alone, beside the open documents
+	creationActionsFor: { type: Function, required: true },
 });
 const emit = defineEmits(["choose", "preview", "restore"]);
 
@@ -148,6 +150,9 @@ function choose(proposal) {
 						</Switch>
 					</div>
 				</Popover>
+				<Dropdown align="end" :options="creationActionsFor(selected)">
+					<Button icon-left="lucide-plus" :label="__('Create')" />
+				</Dropdown>
 			</div>
 			<div class="max-h-[60vh] space-y-2 overflow-y-auto">
 				<p v-if="!filters.doctypes.length" class="py-6 text-center text-p-sm text-ink-gray-6">

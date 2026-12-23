@@ -18,6 +18,7 @@ import {
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import AutoReconciliationSettings from "./components/AutoReconciliationSettings.vue";
 import BankAccountPicker from "./components/BankAccountPicker.vue";
+import CreateDocumentForm from "./components/CreateDocumentForm.vue";
 import DocumentLookupDialog from "./components/DocumentLookupDialog.vue";
 import DocumentTypeLegend from "./components/DocumentTypeLegend.vue";
 import PairingRow from "./components/PairingRow.vue";
@@ -27,8 +28,9 @@ import ReconciledTab from "./components/ReconciledTab.vue";
 import RuleDialog from "./components/RuleDialog.vue";
 import RuleOffers from "./components/RuleOffers.vue";
 import SearchDialog from "./components/SearchDialog.vue";
+import SideDrawer from "./components/SideDrawer.vue";
 import UnmatchedMatcher from "./components/UnmatchedMatcher.vue";
-import { descriptionText, formatMoney, formatPercent } from "./format";
+import { DOCUMENT_TYPES, descriptionText, formatMoney, formatPercent } from "./format";
 import { readStored, writeStored } from "./storage";
 import { __, _n } from "./translation";
 
@@ -201,7 +203,7 @@ const SECTIONS = [
 		level: "unmatched",
 		icon: "lucide-search-x",
 		title: () => __("Without proposal"),
-		hint: () => __("Pick a line, then the document it pays. Or record what the money is from its menu."),
+		hint: () => __("Pick a line, then the document it pays. No document yet? Create it from here."),
 	},
 ];
 const sections = computed(() =>
@@ -483,7 +485,7 @@ const undoCall = useCall({
 // Back to before the validation: lines unlinked, created vouchers cancelled, pairings pre-approved again
 async function undo(results, keys) {
 	await undoCall.submit({
-		pairings: results.map(({ bank_transaction, created }) => ({ bank_transaction, created })),
+		pairings: results.map(({ bank_transaction, linked, created }) => ({ bank_transaction, linked, created })),
 	});
 	if (undoCall.error) {
 		toast.error(undoCall.error.message);
@@ -586,19 +588,37 @@ function unmatchedActions(pairing) {
 			icon: "lucide-wand-sparkles",
 			onClick: () => openRule(pairing),
 		},
-		{
-			label: __("Create a payment"),
-			icon: "lucide-plus",
-			onClick: () => window.open(newPaymentUrl(pairing.line), "_blank"),
-		},
-		{
-			label: __("Create a journal entry"),
-			icon: "lucide-notebook-pen",
-			// The desk's form fills itself from the line (pitstop/public/js/journal_entry_from_bank_line.js)
-			onClick: () =>
-				window.open(`/app/journal-entry/new?${new URLSearchParams({ pitstop_line: pairing.line.name })}`, "_blank"),
-		},
+		...creationActions(pairing),
 	];
+}
+
+const CREATION_LABELS = {
+	"Sales Invoice": () => __("Create a sales invoice"),
+	"Purchase Invoice": () => __("Create a purchase invoice"),
+	"Payment Entry": () => __("Create a payment"),
+	"Journal Entry": () => __("Create a journal entry"),
+};
+const creation = reactive({ open: false, line: null, doctype: null, isCreating: false });
+function creationActions({ line }) {
+	return [line.amount > 0 ? "Sales Invoice" : "Purchase Invoice", "Payment Entry", "Journal Entry"].map(
+		(doctype) => ({
+			label: CREATION_LABELS[doctype](),
+			icon: DOCUMENT_TYPES[doctype].icon,
+			onClick: () => Object.assign(creation, { open: true, line, doctype }),
+		}),
+	);
+}
+
+function onDocumentCreated(result) {
+	creation.open = false;
+	const isInvoice = result.document.doctype.endsWith("Invoice");
+	toast.success(__("{0} created and reconciled", [result.document.name]), {
+		description: isInvoice ? __("Undoing cancels its payment and keeps the invoice") : undefined,
+		duration: 20000,
+		action: { label: __("Undo"), onClick: () => undo([result], {}) },
+	});
+	const name = result.bank_transaction;
+	refreshLines(new Set(result.is_open ? [] : [name]), result.is_open ? [name] : []);
 }
 
 function leadLabel(proposal) {
@@ -606,21 +626,6 @@ function leadLabel(proposal) {
 	if (proposal.settlement) return __("{0} payments settled at once", [proposal.documents.length]);
 	const [document] = proposal.documents;
 	return [document.party_name || document.party, document.name].filter(Boolean).join(" · ");
-}
-
-function newPaymentUrl(line) {
-	const receive = line.amount > 0;
-	const params = new URLSearchParams({
-		payment_type: receive ? "Receive" : "Pay",
-		party_type: receive ? "Customer" : "Supplier",
-		posting_date: line.date,
-		paid_amount: Math.abs(line.amount),
-		received_amount: Math.abs(line.amount),
-		reference_no: line.reference_number || line.name,
-		reference_date: line.date,
-		bank_account: bankAccount.value,
-	});
-	return `/app/payment-entry/new?${params}`;
 }
 
 function dismissGuide() {
@@ -964,6 +969,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 							v-if="currentSection.level === 'unmatched' && unmatched.length"
 							:pairings="unmatched"
 							:actions-for="unmatchedActions"
+							:creation-actions-for="creationActions"
 							@choose="choose"
 							@preview="showPreview"
 							@restore="restoreLeads"
@@ -1075,6 +1081,21 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 			@preview="showPreview"
 		/>
 		<RuleDialog v-model:open="rule.open" :line="rule.line" @created="refresh" />
+		<!-- Stays open while the document is being created: closed, it could not tell the outcome -->
+		<SideDrawer
+			:open="creation.open"
+			:title="creation.doctype && CREATION_LABELS[creation.doctype]()"
+			@update:open="creation.open = $event || creation.isCreating"
+		>
+			<CreateDocumentForm
+				v-model:is-creating="creation.isCreating"
+				:line="creation.line"
+				:doctype="creation.doctype"
+				:company="company"
+				:bank-account="bankAccount"
+				@created="onDocumentCreated"
+			/>
+		</SideDrawer>
 		<DocumentLookupDialog
 			v-model:open="lookup.open"
 			:doctype="lookup.doctype"

@@ -36,8 +36,9 @@ const shown = computed(() => {
 	);
 });
 
+// Not erpnext's unreconcile_transaction_entry, which cancels the vouchers created from a line
 const unlink = useCall({
-	url: "/api/v2/method/erpnext.accounts.doctype.bank_transaction.bank_transaction.unreconcile_transaction_entry",
+	url: "/api/v2/method/pitstop.api.undo_pairings",
 	method: "POST",
 	immediate: false,
 });
@@ -68,12 +69,11 @@ function confirmUnlink(line, document) {
 		confirmLabel: __("Unlink"),
 		cancelLabel: __("Back"),
 		onConfirm: async () => {
-			await unlink.submit({
-				bank_transaction_id: line.name,
-				voucher_type: document.payment_document,
-				voucher_id: document.payment_entry,
-			});
+			const linked = [{ doctype: document.payment_document, name: document.payment_entry }];
+			await unlink.submit({ pairings: [{ bank_transaction: line.name, linked, created: [] }] });
 			if (unlink.error) throw unlink.error;
+			const [{ error }] = unlink.data;
+			if (error) throw new Error(error);
 			done(__("{0} unlinked", [document.payment_entry]));
 		},
 	});
