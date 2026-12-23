@@ -904,6 +904,10 @@ msgstr ""
 msgid "Validate {0} reconciliations"
 msgstr ""
 
+#: frontend/src/components/ReconciledPeek.vue:37
+msgid "What is already reconciled"
+msgstr ""
+
 #: frontend/src/components/RuleDialog.vue:63
 msgid "When the label contains"
 msgstr ""
@@ -938,6 +942,10 @@ msgstr ""
 
 #: frontend/src/components/RuleOffers.vue:56
 msgid "the rule books {0} open lines"
+msgstr ""
+
+#: frontend/src/components/ReconciledPeek.vue:33
+msgid "{0} already reconciled"
 msgstr ""
 
 #: frontend/src/components/ReconciledTab.vue:94
@@ -988,6 +996,10 @@ msgstr ""
 
 #: frontend/src/components/DocumentLookupDialog.vue:64
 msgid "{0} reconciled with {1}"
+msgstr ""
+
+#: frontend/src/components/ReconciledPeek.vue:44
+msgid "{0} reconciled · {1} left"
 msgstr ""
 
 #: frontend/src/components/ReconciledTab.vue:76

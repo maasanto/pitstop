@@ -8,6 +8,7 @@ import { __, _n } from "../translation";
 import DateLabel from "./DateLabel.vue";
 import DocumentTypeIcon from "./DocumentTypeIcon.vue";
 import ProposalOption from "./ProposalOption.vue";
+import ReconciledPeek from "./ReconciledPeek.vue";
 
 const props = defineProps({
 	pairings: { type: Array, required: true },
@@ -85,8 +86,9 @@ function choose(proposal) {
 			>
 				<div class="min-w-0 flex-1">
 					<div class="line-clamp-2 break-words text-sm-medium text-ink-gray-9">{{ descriptionText(pairing.line.description) }}</div>
-					<div class="mt-1 flex items-center gap-1.5 text-sm text-ink-gray-5">
+					<div class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-ink-gray-5">
 						<DateLabel :date="pairing.line.date" />
+						<ReconciledPeek v-if="pairing.line.allocated_amount" :line="pairing.line" />
 						<template v-if="pairing.proposals.length">
 							<span class="lucide-thumbs-down ml-1 size-3.5 shrink-0" aria-hidden="true" />
 							<span class="truncate">{{ __("Leads refused") }}</span>

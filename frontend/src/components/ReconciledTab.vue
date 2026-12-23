@@ -1,10 +1,10 @@
 <script setup>
-import { Button, Dropdown, Skeleton, TextInput, Tooltip, dialog, toast, useCall } from "frappe-ui";
+import { Button, Dropdown, Skeleton, TextInput, dialog, toast, useCall } from "frappe-ui";
 import { computed, ref } from "vue";
-import { deskUrl, descriptionText, formatDate, formatMoney } from "../format";
+import { descriptionText, formatDate, formatMoney } from "../format";
 import { __ } from "../translation";
-import DocumentTypeIcon from "./DocumentTypeIcon.vue";
 import DocumentTypeLegend from "./DocumentTypeLegend.vue";
+import ReconciledDocument from "./ReconciledDocument.vue";
 
 const props = defineProps({
 	bankAccount: { type: String, required: true },
@@ -139,32 +139,18 @@ function done(message) {
 					{{ formatMoney(line.amount, line.currency) }}
 				</div>
 				<div class="col-span-2 min-w-0 md:col-span-1">
-					<div v-for="document in documents" :key="document.payment_entry" class="flex items-center gap-2">
-						<DocumentTypeIcon :doctype="document.payment_document" />
-						<a
-							:href="deskUrl(document.payment_document, document.payment_entry)"
-							target="_blank"
-							class="shrink-0 whitespace-nowrap text-base text-ink-gray-8 hover:underline"
-						>
-							{{ document.payment_entry }}
-						</a>
-						<span v-if="document.party" class="truncate text-sm text-ink-gray-5">{{ document.party }}</span>
-						<Tooltip v-if="document.created_by_reconciliation" :text="__('Created by the reconciliation')">
-							<span
-								class="lucide-circle-plus size-3.5 shrink-0 text-ink-blue-5"
-								role="img"
-								:aria-label="__('Created by the reconciliation')"
-							/>
-						</Tooltip>
-						<span class="ml-auto shrink-0 pl-2 text-base tabular-nums text-ink-gray-7">
-							{{ formatMoney(document.allocated_amount, line.currency) }}
-						</span>
+					<ReconciledDocument
+						v-for="document in documents"
+						:key="document.payment_entry"
+						:document="document"
+						:currency="line.currency"
+					>
 						<Dropdown align="end" :options="documentActions(line, document)">
 							<template #trigger="{ open }">
 								<Button variant="ghost" icon="lucide-ellipsis" :active="open" :label="__('More actions')" />
 							</template>
 						</Dropdown>
-					</div>
+					</ReconciledDocument>
 				</div>
 			</div>
 		</div>
