@@ -9,6 +9,7 @@ from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool 
 from erpnext.accounts.doctype.bank_transaction.bank_transaction import PENDING_STATUS
 from erpnext.accounts.page.bank_reconciliation.auto_bank_reconciliation import auto_bank_reconciliation
 from erpnext.tests.utils import ERPNextTestSuite
+from frappe.permissions import add_permission, update_permission_property
 from frappe.utils import add_days, now
 
 from pitstop.api import (
@@ -16,6 +17,7 @@ from pitstop.api import (
 	create_rule,
 	decline_rule_offer,
 	get_journal_entry_values,
+	get_line,
 	get_line_pairings,
 	get_pairings,
 	get_period_totals,
@@ -31,6 +33,7 @@ from pitstop.auto_reconciliation import (
 	scheduled_reconciliation,
 	set_auto_reconciliation,
 )
+from pitstop.creation import build_invoice, create_document, preview_invoice
 from pitstop.lookup import get_lines_for_document, reconcile_document
 
 PAYMENT_DATE = date(2026, 9, 15)
@@ -357,7 +360,7 @@ class TestPairings(ERPNextTestSuite):
 			[result] = reconcile_pairings([{"bank_transaction": line.name, "documents": documents}])
 			[payment] = result["created"]
 			self.assertEqual(payment["doctype"], "Payment Entry")
-			undo_pairings([{"bank_transaction": line.name, "created": result["created"]}])
+			undo_pairings([result])
 
 		self.assertEqual(frappe.db.get_value("Bank Transaction", line.name, "unallocated_amount"), 765.43)
 		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), 765.43)
@@ -377,7 +380,7 @@ class TestPairings(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Bank Transaction", line.name, "unallocated_amount"), 0)
 
 		with self.set_user(ACCOUNTANT):
-			undo_pairings([{"bank_transaction": line.name, "created": result["created"]}])
+			undo_pairings([result])
 		self.assertEqual(frappe.db.get_value("Bank Transaction", line.name, "unallocated_amount"), 12.5)
 		self.assertEqual(frappe.db.get_value("Journal Entry", entry["name"], "docstatus"), 2)
 
@@ -458,7 +461,7 @@ class TestPairings(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Bank Transaction", line.name, "unallocated_amount"), 0)
 
 		with self.set_user(ACCOUNTANT):
-			undo_pairings([{"bank_transaction": line.name, "created": result["created"]}])
+			undo_pairings([result])
 		for invoice in invoices:
 			self.assertEqual(
 				frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"), invoice.grand_total
@@ -763,3 +766,379 @@ class TestPairings(ERPNextTestSuite):
 			("Accepted", booked_on),
 		)
 		self.assertEqual(self.rule_of(line), rule)
+
+	def get_supplier(self, supplier_name):
+		if not frappe.db.exists("Supplier", supplier_name):
+			frappe.get_doc(
+				{
+					"doctype": "Supplier",
+					"supplier_name": supplier_name,
+					"supplier_group": "_Test Supplier Group",
+				}
+			).insert()
+		return frappe.db.get_value("Supplier", {"supplier_name": supplier_name})
+
+	def create_vat_template(self, doctype):
+		tax = {
+			"charge_type": "On Net Total",
+			"account_head": "_Test Account VAT - _TC",
+			"cost_center": "_Test Cost Center - _TC",
+			"description": "VAT 20%",
+			"rate": 20,
+		}
+		return (
+			frappe.get_doc(
+				{"doctype": doctype, "title": "Fictive VAT 20%", "company": COMPANY, "taxes": [tax]}
+			)
+			.insert()
+			.name
+		)
+
+	def invoice_values(self, party, rate, **values):
+		return {
+			"party": party,
+			"items": [{"item_code": "_Test Non Stock Item", "qty": 1, "rate": rate}],
+			**values,
+		}
+
+	def unallocated(self, line):
+		return frappe.db.get_value("Bank Transaction", line.name, "unallocated_amount")
+
+	def test_a_purchase_invoice_created_from_a_line_is_paid_to_the_cent_taxes_included(self):
+		# 99.99 is the total of no rate without tax rounded to the cent: 83.32 gives 99.98, 83.33 gives 100.00
+		line = self.create_line(-99.99, "CB FICTIVE STATIONERY")
+		values = self.invoice_values(
+			self.get_supplier("Fictive Stationery"),
+			99.99,
+			bill_no="FS-0042",
+			taxes_and_charges=self.create_vat_template("Purchase Taxes and Charges Template"),
+		)
+		with self.set_user(ACCOUNTANT):
+			preview = preview_invoice(line.name, "Purchase Invoice", values)
+			result = create_document(line.name, "Purchase Invoice", values)
+
+		invoice = frappe.get_doc("Purchase Invoice", result["document"]["name"])
+		self.assertEqual((preview["grand_total"], invoice.grand_total), (99.99, 99.99))
+		self.assertAlmostEqual(preview["taxes"][0]["amount"], 16.66, delta=0.01)
+		self.assertEqual((invoice.docstatus, invoice.outstanding_amount, invoice.bill_no), (1, 0, "FS-0042"))
+		self.assertEqual(invoice.posting_date, PAYMENT_DATE)
+		self.assertEqual(self.unallocated(line), 0)
+		self.assertFalse(result["is_open"])
+
+		with self.set_user(ACCOUNTANT):
+			[undone] = undo_pairings([result])
+		self.assertIsNone(undone["error"])
+		self.assertEqual(self.unallocated(line), 99.99)
+		invoice.reload()
+		self.assertEqual(
+			(invoice.docstatus, invoice.outstanding_amount), (1, 99.99), "the invoice stays, open again"
+		)
+
+	def test_a_sales_invoice_worth_less_than_its_line_leaves_the_rest_to_book(self):
+		line = self.create_line(1000, "VIR SEPA RECU /DE JOHN DOE")
+		with self.set_user(ACCOUNTANT):
+			result = create_document(line.name, "Sales Invoice", self.invoice_values(self.customer, 600))
+			self.assertTrue(result["is_open"])
+			self.assertEqual(self.unallocated(line), 400)
+
+			payment = create_document(
+				line.name, "Payment Entry", {"party_type": "Customer", "party": self.customer}
+			)
+
+		self.assertEqual(
+			frappe.db.get_value("Sales Invoice", result["document"]["name"], "outstanding_amount"), 0
+		)
+		self.assertEqual(
+			frappe.db.get_value("Payment Entry", payment["document"]["name"], "paid_amount"), 400
+		)
+		self.assertEqual(self.unallocated(line), 0)
+		with self.set_user(ACCOUNTANT), self.assertRaisesRegex(frappe.ValidationError, "already reconciled"):
+			create_document(line.name, "Payment Entry", {"party_type": "Customer", "party": self.customer})
+
+	def test_a_sales_invoice_worth_more_than_its_line_stays_open_for_the_difference(self):
+		line = self.create_line(300, "VIR SEPA RECU /DE JOHN DOE ACOMPTE")
+		with self.set_user(ACCOUNTANT):
+			result = create_document(line.name, "Sales Invoice", self.invoice_values(self.customer, 500))
+
+		self.assertEqual(self.unallocated(line), 0)
+		self.assertEqual(
+			frappe.db.get_value("Sales Invoice", result["document"]["name"], "outstanding_amount"), 200
+		)
+
+	def test_an_invoice_created_without_tax_ignores_the_default_template(self):
+		template = self.create_vat_template("Purchase Taxes and Charges Template")
+		frappe.db.set_value("Purchase Taxes and Charges Template", template, "is_default", 1)
+		line = self.create_line(-120, "CB FICTIVE INSURANCE")
+		supplier = self.get_supplier("Fictive Insurance")
+		with self.set_user(ACCOUNTANT):
+			default = preview_invoice(line.name, "Purchase Invoice", self.invoice_values(supplier, 120))
+			result = create_document(
+				line.name, "Purchase Invoice", self.invoice_values(supplier, 120, taxes_and_charges="")
+			)
+
+		self.assertEqual((default["taxes_and_charges"], default["taxes"][0]["amount"]), (template, 20))
+		invoice = frappe.get_doc("Purchase Invoice", result["document"]["name"])
+		self.assertEqual((invoice.taxes, invoice.net_total, invoice.taxes_and_charges or ""), ([], 120, ""))
+
+	def test_an_invoice_is_only_created_for_money_moving_its_way(self):
+		line = self.create_line(-50, "VIR SEPA EMIS FICTIVE")
+		with self.set_user(ACCOUNTANT), self.assertRaisesRegex(frappe.ValidationError, "paid by money in"):
+			create_document(line.name, "Sales Invoice", self.invoice_values(self.customer, 50))
+
+	def test_a_payment_and_a_bank_entry_created_from_lines_are_cancelled_by_an_undo(self):
+		supplier = self.get_supplier("Fictive Stationery")
+		cases = [
+			(-75.5, "Payment Entry", {"party_type": "Supplier", "party": supplier}),
+			(-12.3, "Journal Entry", {"account": self.expense_accounts()[0]}),
+			(45.6, "Journal Entry", {"account": self.expense_accounts()[0]}),
+		]
+		for amount, doctype, values in cases:
+			with self.subTest(doctype=doctype, amount=amount):
+				line = self.create_line(amount, f"FICTIVE LINE {amount}")
+				with self.set_user(ACCOUNTANT):
+					result = create_document(line.name, doctype, values)
+				self.assertEqual(result["created"], [result["document"]])
+				self.assertEqual(self.unallocated(line), 0)
+				bank_side = frappe.get_all(
+					"GL Entry",
+					filters={"voucher_no": result["document"]["name"], "account": "_Test Bank - _TC"},
+					fields=["debit", "credit", "posting_date"],
+				)
+				self.assertEqual(
+					bank_side,
+					[{"debit": max(amount, 0), "credit": max(-amount, 0), "posting_date": PAYMENT_DATE}],
+				)
+
+				with self.set_user(ACCOUNTANT):
+					undo_pairings([result])
+				self.assertEqual(self.unallocated(line), abs(amount))
+				self.assertEqual(frappe.db.get_value(doctype, result["document"]["name"], "docstatus"), 2)
+
+	def test_a_line_with_a_negative_amount_is_left_to_the_full_form(self):
+		deposit, withdrawal = self.create_line(50, "FICTIVE REVERSAL"), self.create_line(-50, "FICTIVE REVERSAL")
+		frappe.db.set_value("Bank Transaction", deposit.name, {"credit": -50, "deposit": -50})
+		frappe.db.set_value("Bank Transaction", withdrawal.name, {"debit": -50, "withdrawal": -50})
+		supplier = self.get_supplier("Fictive Stationery")
+		cases = {
+			"Purchase Invoice": self.invoice_values(supplier, 50),
+			"Payment Entry": {"party_type": "Supplier", "party": supplier},
+			"Journal Entry": {"account": self.expense_accounts()[0]},
+		}
+		for line in (deposit, withdrawal):
+			for doctype, values in cases.items():
+				with (
+					self.subTest(doctype=doctype, withdrawal=line == withdrawal),
+					self.set_user(ACCOUNTANT),
+					self.assertRaisesRegex(frappe.ValidationError, "negative amount"),
+				):
+					create_document(line.name, doctype, values)
+
+	def test_a_bank_entry_across_currencies_is_left_to_the_full_form(self):
+		line = self.create_line(-20, "FICTIVE FEES IN DOLLARS")
+		with self.set_user(ACCOUNTANT), self.assertRaisesRegex(frappe.ValidationError, "exchange rate"):
+			create_document(line.name, "Journal Entry", {"account": "_Test Bank USD - _TC"})
+
+	def test_a_user_who_cannot_create_a_document_creates_none_from_a_line(self):
+		line = self.create_line(80, "VIR SEPA RECU /DE JOHN DOE")
+		reader = "pitstop-reader@example.com"
+		if not frappe.db.exists("Role", "Pitstop Reader"):
+			frappe.get_doc({"doctype": "Role", "role_name": "Pitstop Reader"}).insert()
+		# Everything it takes but the right to create the documents
+		for doctype, ptype in (("Bank Transaction", "write"), ("Customer", "read"), ("Account", "read")):
+			add_permission(doctype, "Pitstop Reader")
+			update_permission_property(doctype, "Pitstop Reader", 0, ptype, 1)
+		if not frappe.db.exists("User", reader):
+			frappe.get_doc({"doctype": "User", "email": reader, "first_name": "Reader"}).insert().add_roles(
+				"Pitstop Reader"
+			)
+		cases = {
+			"Sales Invoice": self.invoice_values(self.customer, 80),
+			"Payment Entry": {"party_type": "Customer", "party": self.customer},
+			"Journal Entry": {"account": self.expense_accounts()[0]},
+		}
+		for doctype, values in cases.items():
+			with self.subTest(doctype=doctype), self.set_user(reader):
+				self.assertTrue(frappe.has_permission("Bank Transaction", "write", doc=line.name))
+				with self.assertRaises(frappe.PermissionError):
+					create_document(line.name, doctype, values)
+		self.assertEqual(self.unallocated(line), 80)
+
+	def test_undoing_a_document_leaves_the_others_of_its_line_reconciled(self):
+		for undone_first in ("invoice", "payment"):
+			with self.subTest(undone_first=undone_first), self.set_user(ACCOUNTANT):
+				line = self.create_line(1000, f"VIR SEPA RECU /DE JOHN DOE {undone_first}")
+				results = {
+					"invoice": create_document(
+						line.name, "Sales Invoice", self.invoice_values(self.customer, 600)
+					),
+					"payment": create_document(
+						line.name, "Payment Entry", {"party_type": "Customer", "party": self.customer}
+					),
+				}
+				undo_pairings([results[undone_first]])
+
+				self.assertEqual(self.unallocated(line), 600 if undone_first == "invoice" else 400)
+				[kept] = [result for name, result in results.items() if name != undone_first]
+				[voucher] = kept["created"]
+				self.assertEqual(frappe.db.get_value(voucher["doctype"], voucher["name"], "docstatus"), 1)
+
+	def test_undoing_a_document_leaves_no_open_amount_on_the_journal_entry_kept(self):
+		line = self.create_line(1000, "VIR SEPA RECU /DE JOHN DOE")
+		with self.set_user(ACCOUNTANT):
+			undone = create_document(line.name, "Sales Invoice", self.invoice_values(self.customer, 600))
+			kept = create_document(line.name, "Journal Entry", {"account": self.expense_accounts()[0]})
+			bank_row = {"parent": kept["document"]["name"], "account": "_Test Bank - _TC"}
+			before = frappe.db.get_value("Journal Entry Account", bank_row, "unreconciled_amount")
+			self.assertIsNone(undo_pairings([undone])[0]["error"])
+
+		self.assertEqual(self.unallocated(line), 600)
+		self.assertEqual(before, 0)
+		self.assertEqual(frappe.db.get_value("Journal Entry Account", bank_row, "unreconciled_amount"), 0)
+
+	def test_undoing_a_validation_unlinks_only_the_documents_it_linked(self):
+		line = self.create_line(1000, "VIR SEPA RECU /DE JOHN DOE")
+		existing = self.create_line(400, "VIR SEPA RECU /DE JOHN DOE 400")
+		values = {"party_type": "Customer", "party": self.customer}
+		with self.set_user(ACCOUNTANT):
+			kept = create_document(line.name, "Sales Invoice", self.invoice_values(self.customer, 600))
+			paid = create_document(existing.name, "Payment Entry", values)
+			payment = paid["document"]
+			undo_pairings([{**paid, "created": []}])
+			[result] = reconcile_pairings([{"bank_transaction": line.name, "documents": [payment]}])
+			self.assertEqual((result["linked"], result["created"], self.unallocated(line)), ([payment], [], 0))
+
+			[undone] = undo_pairings([result])
+			self.assertIsNone(undone["error"])
+			self.assertEqual(self.unallocated(line), 400)
+			self.assertEqual(
+				frappe.db.get_value("Payment Entry", payment["name"], ["docstatus", "clearance_date"]), (1, None)
+			)
+
+			[again] = undo_pairings([result])
+			self.assertIn("nothing was undone", again["error"])
+			self.assertIsNone(undo_pairings([kept])[0]["error"])
+		self.assertEqual(self.unallocated(line), 1000)
+
+	def test_undoing_a_paid_invoice_leaves_no_clearance_date_on_it(self):
+		invoice = frappe.copy_doc(self.create_invoice(321))
+		invoice.update({"is_pos": 1, "set_posting_time": 1, "posting_date": PAYMENT_DATE})
+		invoice.append(
+			"payments", {"mode_of_payment": "Wire Transfer", "account": "_Test Bank - _TC", "amount": 321}
+		)
+		invoice.insert()
+		invoice.reload()
+		invoice.submit()
+		line = self.create_line(321, "CARD TERMINAL")
+		documents = [{"doctype": "Sales Invoice", "name": invoice.name}]
+		with self.set_user(ACCOUNTANT):
+			[result] = reconcile_pairings([{"bank_transaction": line.name, "documents": documents}])
+			self.assertEqual(result["linked"], documents)
+			self.assertTrue(frappe.db.get_value("Sales Invoice", invoice.name, "clearance_date"))
+			self.assertIsNone(undo_pairings([result])[0]["error"])
+
+		self.assertIsNone(frappe.db.get_value("Sales Invoice", invoice.name, "clearance_date"))
+		self.assertIsNone(
+			frappe.db.get_value("Sales Invoice Payment", {"parent": invoice.name}, "clearance_date")
+		)
+
+	def test_an_error_after_the_payment_leaves_no_invoice_behind(self):
+		line = self.create_line(150, "VIR SEPA RECU /DE JOHN DOE")
+		invoices = frappe.db.count("Sales Invoice")
+
+		def commit_then_fail(*args):
+			# As erpnext does outside tests
+			frappe.db.commit()
+			frappe.throw("The line changed meanwhile")
+
+		frappe.db.savepoint("before_creation")
+		with patch("pitstop.creation.reconcile", commit_then_fail), self.assertRaises(frappe.ValidationError):
+			create_document(line.name, "Sales Invoice", self.invoice_values(self.customer, 150))
+		# Fails if a commit released the savepoint
+		frappe.db.rollback(save_point="before_creation")
+		self.assertEqual(frappe.db.count("Sales Invoice"), invoices)
+
+	def test_an_invoice_on_an_account_of_another_currency_is_left_to_the_full_form(self):
+		line = self.create_line(100, "FICTIVE TRANSFER IN DOLLARS")
+		with self.set_user(ACCOUNTANT), self.assertRaisesRegex(frappe.ValidationError, "exchange rate"):
+			preview_invoice(line.name, "Sales Invoice", self.invoice_values("_Test Customer USD", 100))
+		payment = {"party_type": "Customer", "party": "_Test Customer USD"}
+		with self.set_user(ACCOUNTANT), self.assertRaisesRegex(frappe.ValidationError, "exchange rate"):
+			create_document(line.name, "Payment Entry", payment)
+
+	def test_prices_with_taxes_included_stay_out_of_the_price_list(self):
+		line = self.create_line(-30, "CB FICTIVE STATIONERY")
+		supplier = self.get_supplier("Fictive Priced Stationery")
+		currency = frappe.db.get_value("Bank Transaction", line.name, "currency")
+		price_list = {"price_list_name": "Fictive Buying", "currency": currency, "enabled": 1, "buying": 1}
+		frappe.get_doc({"doctype": "Price List", **price_list}).insert()
+		frappe.db.set_default("buying_price_list", "Fictive Buying")
+		self.addCleanup(frappe.clear_cache)
+		frappe.db.set_single_value("Stock Settings", "auto_insert_price_list_rate_if_missing", 1)
+		frappe.clear_document_cache("Stock Settings", "Stock Settings")
+		values = self.invoice_values(supplier, 30)
+
+		def get_prices():
+			return frappe.get_all("Item Price", {"price_list": "Fictive Buying"}, pluck="price_list_rate")
+
+		build_invoice(get_line(line.name, "read"), "Purchase Invoice", values)
+		self.assertEqual(get_prices(), [30], "erpnext adds the price")
+		frappe.db.delete("Item Price", {"price_list": "Fictive Buying"})
+		preview_invoice(line.name, "Purchase Invoice", values)
+		self.assertEqual(get_prices(), [])
+
+		frappe.db.set_single_value("Stock Settings", "update_existing_price_list_rate", 1)
+		frappe.clear_document_cache("Stock Settings", "Stock Settings")
+		price = {"item_code": "_Test Non Stock Item", "price_list": "Fictive Buying", "price_list_rate": 25}
+		frappe.get_doc({"doctype": "Item Price", **price}).insert()
+		create_document(line.name, "Purchase Invoice", values)
+		self.assertEqual(get_prices(), [25])
+
+	def test_a_free_item_stays_free(self):
+		line = self.create_line(-30, "CB FICTIVE STATIONERY")
+		values = self.invoice_values(self.get_supplier("Fictive Stationery"), 30, taxes_and_charges="")
+		values["items"].append({"item_code": "_Test Item", "qty": 1, "rate": 0})
+		price = {"item_code": "_Test Item", "price_list": "Standard Buying", "price_list_rate": 50}
+		frappe.get_doc({"doctype": "Item Price", "buying": 1, **price}).insert()
+		with self.set_user(ACCOUNTANT):
+			self.assertEqual(preview_invoice(line.name, "Purchase Invoice", values)["grand_total"], 30)
+			result = create_document(line.name, "Purchase Invoice", values)
+		self.assertEqual(
+			frappe.db.get_value("Purchase Invoice", result["document"]["name"], "grand_total"), 30
+		)
+
+	def test_a_reverse_charge_adds_up_to_the_total(self):
+		line = self.create_line(-100, "FICTIVE CLOUD")
+		template = frappe.get_doc(
+			"Purchase Taxes and Charges Template",
+			self.create_vat_template("Purchase Taxes and Charges Template"),
+		)
+		deducted = template.append("taxes", frappe.copy_doc(template.taxes[0]).as_dict())
+		deducted.update({"add_deduct_tax": "Deduct", "name": None})
+		template.save()
+		values = self.invoice_values(self.get_supplier("Fictive Cloud"), 100, taxes_and_charges=template.name)
+		with self.set_user(ACCOUNTANT):
+			preview = preview_invoice(line.name, "Purchase Invoice", values)
+		self.assertEqual(sum(tax["amount"] for tax in preview["taxes"]), 0)
+		self.assertEqual(preview["grand_total"], 100)
+
+	def test_payment_terms_allocated_by_term_are_left_to_the_full_form(self):
+		supplier = self.get_supplier("Fictive Instalments")
+		term = {"due_date_based_on": "Day(s) after invoice date", "invoice_portion": 100, "credit_days": 30}
+		terms = frappe.get_doc(
+			{
+				"doctype": "Payment Terms Template",
+				"template_name": "Fictive by term",
+				"allocate_payment_based_on_payment_terms": 1,
+				"terms": [{**term, "payment_term": self.get_payment_term()}],
+			}
+		).insert()
+		frappe.db.set_value("Supplier", supplier, "payment_terms", terms.name)
+		frappe.clear_document_cache("Supplier", supplier)
+		line = self.create_line(-100, "FICTIVE INSTALMENTS")
+		with self.set_user(ACCOUNTANT), self.assertRaisesRegex(frappe.ValidationError, "by term"):
+			preview_invoice(line.name, "Purchase Invoice", self.invoice_values(supplier, 100))
+
+	def get_payment_term(self):
+		return (
+			frappe.get_doc({"doctype": "Payment Term", "payment_term_name": "Fictive 30 days"}).insert().name
+		)

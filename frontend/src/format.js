@@ -10,10 +10,12 @@ export function formatMoney(amount, currency) {
 }
 
 // The system's date format, as the desk shows dates: `dd-mm-yyyy` reads as dayjs' `DD-MM-YYYY`
+export const dateFormat = () => window.date_format?.toUpperCase();
+
 export function formatDate(value) {
 	if (!value) return "";
-	return window.date_format
-		? dayjs(value).format(window.date_format.toUpperCase())
+	return dateFormat()
+		? dayjs(value).format(dateFormat())
 		: new Intl.DateTimeFormat(locale()).format(dayjs(value).toDate());
 }
 

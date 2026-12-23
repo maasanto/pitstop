@@ -24,7 +24,7 @@ def validate(line, proposal):
 
 
 def undo(line, result):
-	[undone] = undo_pairings([{"bank_transaction": line.name, "created": result["created"]}])
+	[undone] = undo_pairings([result])
 	return undone
 
 
