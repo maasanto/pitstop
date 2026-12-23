@@ -320,6 +320,15 @@ msgstr "Refusée : {0}"
 msgid "Lead refused: {0}"
 msgstr "Piste refusée : {0}"
 
+msgid "None of these"
+msgstr "Aucun de ceux-ci"
+
+msgid "No document to pick? The line will wait in Without proposal."
+msgstr "Aucun document à choisir ? La ligne attendra dans Sans proposition."
+
+msgid "No lead fits: line moved to Without proposal"
+msgstr "Aucune piste ne convient : ligne déplacée dans Sans proposition"
+
 msgid "Leads you refused"
 msgstr "Pistes refusées"
 
