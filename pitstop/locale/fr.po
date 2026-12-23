@@ -471,6 +471,15 @@ msgstr "Rapproché sur la période"
 msgid "{0} reconciled · {1} left · {2} lines"
 msgstr "{0} rapprochés · {1} restants · {2} lignes"
 
+msgid "{0} already reconciled"
+msgstr "{0} déjà rapprochés"
+
+msgid "What is already reconciled"
+msgstr "Ce qui est déjà rapproché"
+
+msgid "{0} reconciled · {1} left"
+msgstr "{0} rapprochés · {1} restants"
+
 msgid "Lines reconciled over the period"
 msgstr "Lignes rapprochées sur la période"
 

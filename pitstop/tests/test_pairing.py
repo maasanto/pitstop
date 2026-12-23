@@ -19,6 +19,7 @@ from pitstop.api import (
 	get_line_pairings,
 	get_pairings,
 	get_period_totals,
+	get_reconciled_documents,
 	reconcile_pairings,
 	search,
 	set_refused_proposals,
@@ -253,6 +254,35 @@ class TestPairings(ERPNextTestSuite):
 		self.assertIsNone(result["error"])
 		self.assertTrue(result["is_open"], "the page must keep the line rather than drop it as reconciled")
 		self.assertEqual([pairing["line"]["amount"] for pairing in rescored], [400])
+		self.assertEqual([pairing["line"]["allocated_amount"] for pairing in rescored], [600])
+		self.assertEqual([pairing["line"]["total_amount"] for pairing in rescored], [1000])
+
+	def test_a_partly_reconciled_line_tells_which_documents_it_is_already_reconciled_with(self):
+		receipt = self.create_receipt(250, "CHQ-0057")
+		invoice = self.create_invoice(600)
+		line = self.create_line(1000, f"VIR SEPA RECU /DE JOHN DOE /MOTIF {invoice.name}")
+		other_line = self.create_line(75, "VIR SEPA RECU /DE UNKNOWN")
+
+		with self.set_user(ACCOUNTANT):
+			for document in (receipt, invoice):
+				reconcile_pairings(
+					[
+						{
+							"bank_transaction": line.name,
+							"documents": [{"doctype": document.doctype, "name": document.name}],
+						}
+					]
+				)
+			documents = get_reconciled_documents(line.name)
+			self.assertEqual(get_reconciled_documents(other_line.name), [])
+
+		# The invoice is paid by a payment the reconciliation created; the receipt was there before
+		self.assertEqual(
+			[(d.allocated_amount, d.created_by_reconciliation) for d in documents], [(250, False), (600, True)]
+		)
+		self.assertEqual(documents[0].payment_entry, receipt.name)
+		with self.set_user("Guest"), self.assertRaises(frappe.PermissionError):
+			get_reconciled_documents(line.name)
 
 	def create_year_of_lines(self, count, year_start):
 		return {

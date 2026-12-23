@@ -263,6 +263,8 @@ def describe_line(line) -> dict:
 		"reference_number": line.reference_number,
 		"bank_party_name": line.bank_party_name,
 		"amount": line.amount,
+		"total_amount": abs(flt(line.credit) - flt(line.debit)),
+		"allocated_amount": flt(line.allocated_amount),
 		"currency": line.currency,
 	}
 

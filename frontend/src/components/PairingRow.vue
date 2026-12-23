@@ -6,6 +6,7 @@ import { __ } from "../translation";
 import DateLabel from "./DateLabel.vue";
 import DocumentCard from "./DocumentCard.vue";
 import MatchHint from "./MatchHint.vue";
+import ReconciledPeek from "./ReconciledPeek.vue";
 
 const props = defineProps({
 	pairing: { type: Object, required: true },
@@ -75,7 +76,7 @@ function toggleUnlessSelecting() {
 			</div>
 			<!-- Beside a single document, the two dates sit level at the foot of the card -->
 			<div
-				class="mt-2 flex items-center gap-1.5 text-sm text-ink-gray-5"
+				class="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-ink-gray-5"
 				:class="isSingleDocument && 'xl:mt-auto xl:pt-2'"
 			>
 				<span
@@ -89,6 +90,7 @@ function toggleUnlessSelecting() {
 				/>
 				<DateLabel :date="line.date" />
 				<span v-if="line.bank_party_name" class="truncate">· {{ line.bank_party_name }}</span>
+				<ReconciledPeek v-if="line.allocated_amount" :line="line" />
 			</div>
 		</div>
 
