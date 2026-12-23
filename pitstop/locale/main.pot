@@ -58,6 +58,14 @@ msgstr ""
 msgid "A lead the user refused for a bank line on the Pitstop page"
 msgstr ""
 
+#: pitstop/creation.py:154
+msgid "A {0} is paid by money in"
+msgstr ""
+
+#: pitstop/creation.py:156
+msgid "A {0} is paid by money out"
+msgstr ""
+
 #: frontend/src/App.vue:376
 msgid "About {0} min of manual matching saved"
 msgstr ""
@@ -70,6 +78,10 @@ msgstr ""
 #. Name of a role
 #: pitstop/pitstop/doctype/bank_match_refusal/bank_match_refusal.json
 msgid "Accounts User"
+msgstr ""
+
+#: frontend/src/components/CreateDocumentForm.vue:231
+msgid "Add an item"
 msgstr ""
 
 #: frontend/src/App.vue:111
@@ -128,6 +140,10 @@ msgstr ""
 msgid "Bank Transaction"
 msgstr ""
 
+#: pitstop/api.py:199
+msgid "Bank Transaction {0} changed since its validation: nothing was undone"
+msgstr ""
+
 #: pitstop/api.py:154
 msgid "Bank Transaction {0} cleared {1}, which this page cannot undo"
 msgstr ""
@@ -180,6 +196,18 @@ msgstr ""
 msgid "Choose a bank account"
 msgstr ""
 
+#: pitstop/creation.py:159
+msgid "Choose a party and at least one item"
+msgstr ""
+
+#: pitstop/creation.py:232
+msgid "Choose the account to book the line on"
+msgstr ""
+
+#: pitstop/creation.py:219
+msgid "Choose the customer or the supplier of the payment"
+msgstr ""
+
 #: frontend/src/components/ConfidencePill.vue:22
 #: frontend/src/components/PairingRow.vue:196
 #: frontend/src/components/PairingRow.vue:197
@@ -199,6 +227,10 @@ msgstr ""
 msgid "Clear selection"
 msgstr ""
 
+#: frontend/src/components/SideDrawer.vue:22
+msgid "Close"
+msgstr ""
+
 #: pitstop/ranking.py:485
 msgid "Close amount"
 msgstr ""
@@ -211,12 +243,28 @@ msgstr ""
 msgid "Contact in the label"
 msgstr ""
 
+#: frontend/src/components/UnmatchedMatcher.vue:154
+msgid "Create"
+msgstr ""
+
 #: frontend/src/App.vue:504
 msgid "Create a journal entry"
 msgstr ""
 
 #: frontend/src/App.vue:499
 msgid "Create a payment"
+msgstr ""
+
+#: frontend/src/App.vue:597
+msgid "Create a purchase invoice"
+msgstr ""
+
+#: frontend/src/App.vue:596
+msgid "Create a sales invoice"
+msgstr ""
+
+#: frontend/src/components/CreateDocumentForm.vue:278
+msgid "Create and reconcile"
 msgstr ""
 
 #: frontend/src/components/RuleDialog.vue:85
@@ -243,6 +291,10 @@ msgstr ""
 msgid "Custom period"
 msgstr ""
 
+#: frontend/src/components/CreateDocumentForm.vue:179
+msgid "Date"
+msgstr ""
+
 #: frontend/src/components/DocumentCard.vue:79
 #: frontend/src/components/DocumentLookupDialog.vue:150
 msgid "Different amount"
@@ -255,6 +307,10 @@ msgstr ""
 #: frontend/src/components/UnmatchedMatcher.vue:125
 #: frontend/src/components/UnmatchedMatcher.vue:126
 msgid "Documents to show"
+msgstr ""
+
+#: pitstop/creation.py:100
+msgid "Dokos adds taxes this form does not show, for a total of {0}: use the full form"
 msgstr ""
 
 #: frontend/src/App.vue:747
@@ -325,6 +381,14 @@ msgstr ""
 
 #: frontend/src/components/DocumentLookupDialog.vue:76
 msgid "Invoice or payment number, party or amount"
+msgstr ""
+
+#: frontend/src/components/CreateDocumentForm.vue:215
+msgid "Item"
+msgstr ""
+
+#: frontend/src/components/CreateDocumentForm.vue:201
+msgid "Items, prices with taxes included"
 msgstr ""
 
 #: frontend/src/App.vue:656 frontend/src/App.vue:657
@@ -411,6 +475,10 @@ msgstr ""
 msgid "Min"
 msgstr ""
 
+#: frontend/src/components/CreateDocumentForm.vue:189
+msgid "Mode of payment"
+msgstr ""
+
 #: frontend/src/App.vue:112 frontend/src/App.vue:426
 msgid "Money in"
 msgstr ""
@@ -483,6 +551,10 @@ msgstr ""
 msgid "No reconciled line over this period"
 msgstr ""
 
+#: frontend/src/components/CreateDocumentForm.vue:237
+msgid "No tax"
+msgstr ""
+
 #: frontend/src/components/RuleOffers.vue:63
 msgid "No, never"
 msgstr ""
@@ -552,8 +624,17 @@ msgstr ""
 msgid "Open the classic page"
 msgstr ""
 
+#: frontend/src/components/CreateDocumentForm.vue:273
+msgid "Open the full form"
+msgstr ""
+
 #: pitstop/public/js/find_bank_line.js:45
 msgid "Open the reconciliation page"
+msgstr ""
+
+#: frontend/src/components/CreateDocumentForm.vue:190
+#: frontend/src/components/CreateDocumentForm.vue:198
+msgid "Optional"
 msgstr ""
 
 #: frontend/src/components/PairingRow.vue:27
@@ -586,6 +667,10 @@ msgstr ""
 msgid "Party Type"
 msgstr ""
 
+#: frontend/src/components/CreateDocumentForm.vue:161
+msgid "Party type"
+msgstr ""
+
 #: frontend/src/components/PairingRow.vue:180
 #: frontend/src/components/PairingRow.vue:184
 msgid "Payment created on validation"
@@ -595,8 +680,8 @@ msgstr ""
 msgid "Periods"
 msgstr ""
 
-#: frontend/src/App.vue:176
-msgid "Pick a line, then the document it pays. Or record what the money is from its menu."
+#: frontend/src/App.vue:206
+msgid "Pick a line, then the document it pays. No document yet? Create it from here."
 msgstr ""
 
 #: frontend/src/components/SearchDialog.vue:69
@@ -664,6 +749,10 @@ msgstr ""
 msgid "Proposed"
 msgstr ""
 
+#: frontend/src/components/CreateDocumentForm.vue:227
+msgid "Quantity"
+msgstr ""
+
 #: frontend/src/components/PeriodPicker.vue:69
 msgid "Q{0} {1}"
 msgstr ""
@@ -697,9 +786,17 @@ msgstr ""
 msgid "Refuse the lead"
 msgstr ""
 
+#: frontend/src/components/CreateDocumentForm.vue:222
+msgid "Remove the item"
+msgstr ""
+
 #: frontend/src/components/SearchDialog.vue:59
 #: frontend/src/components/UnmatchedMatcher.vue:97
 msgid "Restore"
+msgstr ""
+
+#: frontend/src/components/CreateDocumentForm.vue:247
+msgid "Retry"
 msgstr ""
 
 #: frontend/src/App.vue:661
@@ -767,6 +864,14 @@ msgstr ""
 msgid "Search an account"
 msgstr ""
 
+#: frontend/src/components/CreateDocumentForm.vue:216
+msgid "Search an item"
+msgstr ""
+
+#: frontend/src/components/CreateDocumentForm.vue:171
+msgid "Search by name"
+msgstr ""
+
 #: frontend/src/components/SearchDialog.vue:116
 msgid "Search results"
 msgstr ""
@@ -792,13 +897,29 @@ msgstr ""
 msgid "Similar number in the label"
 msgstr ""
 
+#: frontend/src/components/CreateDocumentForm.vue:197
+msgid "Supplier invoice number"
+msgstr ""
+
 #. Name of a role
 #: pitstop/pitstop/doctype/bank_match_refusal/bank_match_refusal.json
 msgid "System Manager"
 msgstr ""
 
+#: frontend/src/components/CreateDocumentForm.vue:238
+msgid "Taxes"
+msgstr ""
+
 #: frontend/src/components/DocumentCard.vue:108
 msgid "The date gives no hint"
+msgstr ""
+
+#: frontend/src/components/CreateDocumentForm.vue:181
+msgid "The date the bank booked the line"
+msgstr ""
+
+#: frontend/src/components/CreateDocumentForm.vue:239
+msgid "The default ones"
 msgstr ""
 
 #: frontend/src/components/ReconciledTab.vue:88
@@ -813,14 +934,31 @@ msgstr ""
 msgid "The payment is cancelled, the invoices it paid are open again and the bank line goes back to the lines to reconcile."
 msgstr ""
 
+#: pitstop/creation.py:200
+msgid "The payment terms {0} split payments by term: use the full form"
+msgstr ""
+
 #. Description of the 'Proposal' (Small Text) field in DocType 'Bank Match
 #. Refusal'
 #: pitstop/pitstop/doctype/bank_match_refusal/bank_match_refusal.json
 msgid "The refused lead: a document, a settlement of several payments or a rule"
 msgstr ""
 
+#: pitstop/creation.py:195
+#: pitstop/creation.py:242
+msgid "This document needs an exchange rate: use the full form"
+msgstr ""
+
 #: frontend/src/components/PeriodPicker.vue:55
 msgid "This fiscal year"
+msgstr ""
+
+#: pitstop/creation.py:89
+msgid "This line has a negative amount: use the full form"
+msgstr ""
+
+#: pitstop/creation.py:248
+msgid "This line has neither a reference nor a label: use the full form"
 msgstr ""
 
 #: frontend/src/components/PeriodPicker.vue:94
@@ -843,6 +981,10 @@ msgstr ""
 msgid "To check"
 msgstr ""
 
+#: frontend/src/components/CreateDocumentForm.vue:258
+msgid "Total"
+msgstr ""
+
 #: pitstop/pairing.py:248
 msgid "Total less card fees"
 msgstr ""
@@ -861,6 +1003,14 @@ msgstr ""
 
 #: frontend/src/App.vue:234 frontend/src/App.vue:378
 msgid "Undo"
+msgstr ""
+
+#: frontend/src/App.vue:616
+msgid "Undoing cancels its payment and keeps the invoice"
+msgstr ""
+
+#: frontend/src/components/CreateDocumentForm.vue:228
+msgid "Unit price"
 msgstr ""
 
 #: frontend/src/components/ReconciledTab.vue:51
@@ -944,6 +1094,14 @@ msgstr ""
 msgid "{0} cancelled"
 msgstr ""
 
+#: pitstop/creation.py:68
+msgid "{0} cannot be created from a bank line"
+msgstr ""
+
+#: frontend/src/App.vue:615
+msgid "{0} created and reconciled"
+msgstr ""
+
 #: frontend/src/components/SearchDialog.vue:141
 #: frontend/src/components/UnmatchedMatcher.vue:177
 msgid "{0} documents"
@@ -955,6 +1113,14 @@ msgstr ""
 
 #: pitstop/pairing.py:347
 msgid "{0} is no longer open for reconciliation: reload the page"
+msgstr ""
+
+#: pitstop/creation.py:149
+msgid "{0} is not an invoice"
+msgstr ""
+
+#: frontend/src/components/CreateDocumentForm.vue:265
+msgid "{0} less than the line: the line stays open for it"
 msgstr ""
 
 #: frontend/src/App.vue:408
@@ -971,6 +1137,10 @@ msgstr ""
 
 #: frontend/src/App.vue:820
 msgid "{0} months up to date in a row"
+msgstr ""
+
+#: frontend/src/components/CreateDocumentForm.vue:264
+msgid "{0} more than the line: the invoice stays open for it"
 msgstr ""
 
 #: frontend/src/App.vue:918
@@ -1001,4 +1171,3 @@ msgstr ""
 #: pitstop/pairing.py:148
 msgid "{0} {1} no longer matches this line exactly: reload the page"
 msgstr ""
-

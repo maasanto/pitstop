@@ -104,9 +104,6 @@ msgstr "Documents à afficher"
 msgid "Turn on a document type to see its open documents"
 msgstr "Activez un type de document pour voir ses documents ouverts"
 
-msgid "Pick a line, then the document it pays. Or record what the money is from its menu."
-msgstr "Choisissez une ligne, puis le document qu'elle règle. Ou indiquez d'où vient l'argent depuis son menu."
-
 msgid "No reconciled line over this period"
 msgstr "Aucune ligne rapprochée sur cette période"
 
@@ -773,3 +770,138 @@ msgstr "Rapprochement horaire arrêté"
 
 msgid "Document types"
 msgstr "Types de document"
+
+msgid "{0} cannot be created from a bank line"
+msgstr "{0} ne peut pas être créé à partir d'une ligne bancaire"
+
+msgid "Dokos adds taxes this form does not show, for a total of {0}: use the full form"
+msgstr "Dokos ajoute des taxes que ce formulaire n'affiche pas, pour un total de {0} : utilisez le formulaire complet"
+
+msgid "{0} is not an invoice"
+msgstr "{0} n'est pas une facture"
+
+msgid "A {0} is paid by money in"
+msgstr "Un document de type {0} est réglé par une entrée d'argent"
+
+msgid "A {0} is paid by money out"
+msgstr "Un document de type {0} est réglé par une sortie d'argent"
+
+msgid "Choose a party and at least one item"
+msgstr "Choisissez un tiers et au moins un article"
+
+msgid "Choose the customer or the supplier of the payment"
+msgstr "Choisissez le client ou le fournisseur du paiement"
+
+msgid "Choose the account to book the line on"
+msgstr "Choisissez le compte sur lequel comptabiliser la ligne"
+
+msgid "This document needs an exchange rate: use the full form"
+msgstr "Ce document nécessite un taux de change : utilisez le formulaire complet"
+
+msgid "The payment terms {0} split payments by term: use the full form"
+msgstr "Les conditions de paiement {0} répartissent les paiements par échéance : utilisez le formulaire complet"
+
+msgid "This line has neither a reference nor a label: use the full form"
+msgstr "Cette ligne n'a ni référence ni libellé : utilisez le formulaire complet"
+
+msgid "Pick a line, then the document it pays. No document yet? Create it from here."
+msgstr "Choisissez une ligne, puis le document qu'elle règle. Pas encore de document ? Créez-le d'ici."
+
+msgid "Create a sales invoice"
+msgstr "Créer une facture de vente"
+
+msgid "Create a purchase invoice"
+msgstr "Créer une facture d'achat"
+
+msgid "{0} created and reconciled"
+msgstr "{0} créé et rapproché"
+
+msgid "Undoing cancels its payment and keeps the invoice"
+msgstr "L'annulation annule son paiement et conserve la facture"
+
+msgid "Party type"
+msgstr "Type de tiers"
+
+msgid "Customer"
+msgstr "Client"
+
+msgid "Supplier"
+msgstr "Fournisseur"
+
+msgid "Search by name"
+msgstr "Rechercher par nom"
+
+msgid "Date"
+msgstr "Date"
+
+msgid "The date the bank booked the line"
+msgstr "La date à laquelle la banque a comptabilisé la ligne"
+
+msgid "Mode of payment"
+msgstr "Mode de paiement"
+
+msgid "Optional"
+msgstr "Facultatif"
+
+msgid "Supplier invoice number"
+msgstr "Numéro de facture du fournisseur"
+
+msgid "Items, prices with taxes included"
+msgstr "Articles, prix taxes comprises"
+
+msgid "Item"
+msgstr "Article"
+
+msgid "Search an item"
+msgstr "Rechercher un article"
+
+msgid "Remove the item"
+msgstr "Retirer l'article"
+
+msgid "Quantity"
+msgstr "Quantité"
+
+msgid "Unit price"
+msgstr "Prix unitaire"
+
+msgid "Add an item"
+msgstr "Ajouter un article"
+
+msgid "No tax"
+msgstr "Sans taxe"
+
+msgid "Taxes"
+msgstr "Taxes"
+
+msgid "The default ones"
+msgstr "Celles par défaut"
+
+msgid "Total"
+msgstr "Total"
+
+msgid "{0} more than the line: the invoice stays open for it"
+msgstr "{0} de plus que la ligne : la facture reste ouverte pour cette somme"
+
+msgid "{0} less than the line: the line stays open for it"
+msgstr "{0} de moins que la ligne : la ligne reste ouverte pour cette somme"
+
+msgid "Open the full form"
+msgstr "Ouvrir le formulaire complet"
+
+msgid "Create and reconcile"
+msgstr "Créer et rapprocher"
+
+msgid "Close"
+msgstr "Fermer"
+
+msgid "Retry"
+msgstr "Réessayer"
+
+msgid "This line has a negative amount: use the full form"
+msgstr "Cette ligne a un montant négatif : utilisez le formulaire complet"
+
+msgid "Bank Transaction {0} changed since its validation: nothing was undone"
+msgstr "La transaction bancaire {0} a changé depuis sa validation : rien n'a été annulé"
+
+msgid "Create"
+msgstr "Créer"
