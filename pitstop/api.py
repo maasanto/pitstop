@@ -1,9 +1,6 @@
 import erpnext
 import frappe
-from erpnext.accounts.doctype.bank_transaction.bank_transaction import (
-	PENDING_STATUS,
-	unreconcile_transaction,
-)
+from erpnext.accounts.doctype.bank_transaction.bank_transaction import PENDING_STATUS
 from frappe import _
 from frappe.utils import add_months, cint, flt, get_first_day, getdate, nowdate
 
@@ -128,7 +125,8 @@ def search(
 def reconcile_pairings(pairings: list[dict]) -> list[dict]:
 	"""Reconcile each pairing on its own, so that one refused pairing leaves the others reconciled.
 
-	Each result names the vouchers the reconciliation created, which an undo cancels.
+	Each result names the vouchers it linked to the line, which an undo unlinks, and those of them the
+	reconciliation created, which it cancels.
 	"""
 	results = []
 	for index, pairing in enumerate(pairings):
@@ -144,7 +142,7 @@ def reconcile_pairings(pairings: list[dict]) -> list[dict]:
 				reconcile(line, pairing["documents"])
 		except frappe.ValidationError as error:
 			roll_back_pairing(savepoint)
-			results.append({"bank_transaction": name, "error": str(error), "created": []})
+			results.append({"bank_transaction": name, "error": str(error), "linked": [], "created": []})
 			continue
 		if not frappe.in_test:
 			# A later refusal must not undo this pairing; the reconciliation commits its payments alike
@@ -152,12 +150,14 @@ def reconcile_pairings(pairings: list[dict]) -> list[dict]:
 		chosen = {(document["doctype"], document["name"]) for document in pairing.get("documents") or []}
 		is_file = any(doctype in PAYMENT_FILES for doctype, _name in chosen)
 		# A file's payments belong to the file: an undo may unlink them, never cancel them
-		created = set() if is_file else linked_vouchers(name) - linked_before - chosen
+		linked = linked_vouchers(name) - linked_before
+		created = set() if is_file else linked - chosen
 		results.append(
 			{
 				"bank_transaction": name,
 				"error": None,
-				"created": [{"doctype": doctype, "name": voucher} for doctype, voucher in sorted(created)],
+				"linked": as_documents(linked),
+				"created": as_documents(created),
 				"undoable": not (is_file and cleared_file(name)),
 				# Documents worth less than the line leave the rest of it to pair
 				"is_open": bool(flt(frappe.db.get_value("Bank Transaction", name, "unallocated_amount"))),
@@ -179,7 +179,7 @@ def undo_pairings(pairings: list[dict]) -> list[dict]:
 		savepoint = f"pitstop_undo_{index}"
 		frappe.db.savepoint(savepoint)
 		try:
-			undo_pairing(name, {(v["doctype"], v["name"]) for v in pairing.get("created") or []})
+			undo_pairing(name, as_vouchers(pairing["linked"]), as_vouchers(pairing["created"]))
 		except frappe.ValidationError as error:
 			roll_back_pairing(savepoint)
 			results.append({"bank_transaction": name, "error": str(error)})
@@ -188,18 +188,51 @@ def undo_pairings(pairings: list[dict]) -> list[dict]:
 	return results
 
 
-def undo_pairing(name: str, created: set) -> None:
+def undo_pairing(name: str, linked: set, created: set) -> None:
 	file = cleared_file(name)
 	if file:
 		frappe.throw(_("Bank Transaction {0} cleared {1}, which this page cannot undo").format(name, file))
-	# Only vouchers still linked to this line: the request must not cancel any document it names
-	to_cancel = created & linked_vouchers(name)
-	unreconcile_transaction(name)
-	for doctype, voucher in sorted(to_cancel):
+	transaction = frappe.get_doc("Bank Transaction", name)
+	transaction.check_permission("write")
+	# The request must not unlink or cancel any document it names
+	if not linked or not created <= linked <= linked_vouchers(name):
+		frappe.throw(_("Bank Transaction {0} changed since its validation: nothing was undone").format(name))
+	unlink(transaction, linked)
+	for doctype, voucher in sorted(created):
 		document = frappe.get_doc(doctype, voucher)
 		if document.docstatus == 1:
 			document.check_permission("cancel")
 			document.cancel()
+
+
+def unlink(transaction, vouchers: set) -> None:
+	"""Remove some vouchers from a bank line, whose others stay reconciled."""
+	rows = [row for row in transaction.payment_entries if (row.payment_document, row.payment_entry) in vouchers]
+	for row in rows:
+		# Dokos v5 before v5.62.5 has no working `remove_payment_entry`
+		transaction.clear_linked_payment_entry(row)
+		if row.payment_document == "Sales Invoice":
+			# The above only clears the payments of a paid invoice, reconciling dates the invoice too
+			transaction.set_header_clearance_date(row, clear=True)
+		transaction.remove(row)
+	kept_entries = [
+		row.payment_entry for row in transaction.payment_entries if row.payment_document == "Journal Entry"
+	]
+	open_amounts = frappe.get_all(
+		"Journal Entry Account",
+		filters={"parenttype": "Journal Entry", "parent": ("in", kept_entries)},
+		fields=["name", "unreconciled_amount"],
+	)
+	transaction.save()
+	# erpnext compares the rows by position: it reopens the journal entries kept that moved up
+	for account in open_amounts:
+		frappe.db.set_value(
+			"Journal Entry Account",
+			account.name,
+			"unreconciled_amount",
+			account.unreconciled_amount,
+			update_modified=False,
+		)
 
 
 def cleared_file(bank_transaction: str) -> str | None:
@@ -218,6 +251,14 @@ def cleared_file(bank_transaction: str) -> str | None:
 		if file:
 			return file
 	return None
+
+
+def as_documents(vouchers: set) -> list[dict]:
+	return [{"doctype": doctype, "name": name} for doctype, name in sorted(vouchers)]
+
+
+def as_vouchers(documents: list[dict]) -> set:
+	return {(document["doctype"], document["name"]) for document in documents}
 
 
 def linked_vouchers(bank_transaction: str) -> set:
