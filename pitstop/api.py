@@ -328,6 +328,24 @@ def roll_back_pairing(savepoint: str) -> None:
 @frappe.whitelist()
 def get_reconciled_lines(bank_account: str, from_date: str, to_date: str) -> list[dict]:
 	lines = get_lines(bank_account, from_date, to_date, {"allocated_amount": (">", 0)})
+	documents_by_line = reconciled_documents(lines)
+	return [
+		{
+			"line": dict(line, amount=flt(line.credit) - flt(line.debit)),
+			"documents": documents_by_line.get(line.name, []),
+		}
+		for line in lines
+	]
+
+
+@frappe.whitelist()
+def get_reconciled_documents(bank_transaction: str) -> list[dict]:
+	line = get_line(bank_transaction, "read")
+	return reconciled_documents([line]).get(line.name, [])
+
+
+def reconciled_documents(lines: list) -> dict[str, list]:
+	"""The documents each line is already reconciled with, by line name."""
 	links = frappe.get_all(
 		"Bank Transaction Payments",
 		filters={"parenttype": "Bank Transaction", "parent": ("in", [line.name for line in lines] or [""])},
@@ -348,13 +366,7 @@ def get_reconciled_lines(bank_account: str, from_date: str, to_date: str) -> lis
 			link.reconciliation_type == "Voucher Created"
 		)
 		documents_by_line.setdefault(link.parent, []).append(link)
-	return [
-		{
-			"line": dict(line, amount=flt(line.credit) - flt(line.debit)),
-			"documents": documents_by_line.get(line.name, []),
-		}
-		for line in lines
-	]
+	return documents_by_line
 
 
 def payments_created_by_reconciliation(lines, links) -> set[str]:
@@ -377,7 +389,7 @@ def payments_created_by_reconciliation(lines, links) -> set[str]:
 		if (
 			payment
 			and payment.reference_no in (line.reference_number, line.name)
-			and payment.posting_date == line.date
+			and payment.posting_date == getdate(line.date)
 		):
 			created.add(payment.name)
 	return created
